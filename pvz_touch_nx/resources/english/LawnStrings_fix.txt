@@ -24,3 +24,6 @@ Press the SELECT button or O to go back to the seed packets.
 
 [MENU_BUTTON]
 Menu
+
+[CONTROLS]
+Profiles

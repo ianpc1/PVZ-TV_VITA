@@ -120,8 +120,12 @@ Result swkbdShow(SwkbdConfig *c, char *out, size_t out_size) {
 
   if (res.result == SCE_COMMON_DIALOG_RESULT_OK) {
     u16_to_utf8(out_u16, out, out_size);
+    debugPrintf("[ime] ok: result=%d button=%d text='%s'\n", (int)res.result, (int)res.button, out);
+    log_flush_ring();
     return 0;
   }
+  debugPrintf("[ime] cancelled: result=%d button=%d\n", (int)res.result, (int)res.button);
+  log_flush_ring();
   return -1;
 }
 
