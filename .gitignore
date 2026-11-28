@@ -1,0 +1,21 @@
+# Build & packaging outputs
+build/
+*.vpk
+*.self
+*.velf
+*.bin
+
+# Game APKs, extracted assets, and Vita data (user-supplied)
+APK/
+ux0_data/
+*.apk
+*.pak
+*.raw
+
+# Logs & OS junk
+*.log
+*:Zone.Identifier
+*.tmp
+__pycache__/
+*.pyc
+.DS_Store
