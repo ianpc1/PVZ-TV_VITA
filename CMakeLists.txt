@@ -16,10 +16,13 @@ set(VITA_VERSION  "00.01")
 # ATTRIBUTE2=12 enables extended RAM (high-mem mode) on PS Vita
 set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE2=12")
 
-# Reuse the prebuilt SOFTFP_ABI=1 vitaGL from sibling Rayman-Fiesta-Run-vita
-set(VITAGL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Rayman-Fiesta-Run-vita/vendor/vitaGL")
+# Use SOFTFP_ABI=1 vitaGL (checks VitaSDK default or sibling Rayman-Fiesta-Run-vita, or pass -DVITAGL_DIR=...)
+set(VITAGL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Rayman-Fiesta-Run-vita/vendor/vitaGL" CACHE PATH "Path containing SOFTFP_ABI=1 libvitaGL.a")
+if (NOT EXISTS "${VITAGL_DIR}/libvitaGL.a" AND EXISTS "$ENV{VITASDK}/arm-vita-eabi/lib/libvitaGL.a")
+  set(VITAGL_DIR "$ENV{VITASDK}/arm-vita-eabi/lib")
+endif ()
 if (NOT EXISTS "${VITAGL_DIR}/libvitaGL.a")
-  message(FATAL_ERROR "Expected SOFTFP_ABI=1 libvitaGL.a at ${VITAGL_DIR}/libvitaGL.a")
+  message(FATAL_ERROR "SOFTFP_ABI=1 libvitaGL.a not found. Install vitaGL (SOFTFP_ABI=1) to VitaSDK or pass -DVITAGL_DIR=/path/to/vitaGL")
 endif ()
 
 set(PVZ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/pvz_touch_nx")

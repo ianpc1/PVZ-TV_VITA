@@ -17,11 +17,10 @@
 - *(Optional, for translated textures & fonts)* Any PvZ Android TV APK in your preferred language (**preferably version 4.0.5**).
 
 ## Building (Linux + VitaSDK)
+Requires [VitaSDK](https://vitasdk.org/) and `vitaGL` built with `SOFTFP_ABI=1`:
 ```bash
-export VITASDK=/path/to/vitasdk
-export PATH=$VITASDK/bin:$PATH
-cmake -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake
-cmake --build build -j4
+cmake -B build
+cmake --build build -j$(nproc)
 ```
 Outputs `build/eboot.bin` and `build/pvztv_vita.vpk`.
 

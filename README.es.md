@@ -17,11 +17,10 @@ Port de **Plants vs. Zombies TV Touch (v1.1.5 + Homura)** para **PlayStation Vit
 - *(Opcional, para texturas y fuentes traducidas)* Un APK de PvZ Android TV en tu idioma de preferencia (**preferentemente versión 4.0.5**).
 
 ## Compilación (Linux + VitaSDK)
+Requiere [VitaSDK](https://vitasdk.org/) y `vitaGL` compilado con `SOFTFP_ABI=1`:
 ```bash
-export VITASDK=/path/to/vitasdk
-export PATH=$VITASDK/bin:$PATH
-cmake -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake
-cmake --build build -j4
+cmake -B build
+cmake --build build -j$(nproc)
 ```
 Esto genera `build/eboot.bin` y `build/pvztv_vita.vpk`.
 
