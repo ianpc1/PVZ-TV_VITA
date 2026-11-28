@@ -191,7 +191,8 @@ void rt_window_set_geom(NWindow *w, u32 width, u32 height) {
 static volatile int g_exit_req;
 static volatile int g_applet_busy;
 static volatile int g_focused = 1;
-static volatile int g_pwr_event; /* 1 = suspended, 2 = resumed */
+static volatile int g_pwr_flags; /* bit 0 = suspend, bit 1 = resume */
+static int g_resume_delay;       /* polls to wait after synthetic pause before resuming */
 static SceUID g_pwr_cb = -1;
 
 __attribute__((weak)) void port_focus_lost(void) {}
@@ -202,9 +203,10 @@ __attribute__((weak)) void port_process_frozen(unsigned count) { (void)count; }
 static int vita_power_cb(int notifyId, int notifyCount, int powerInfo, void *common) {
   (void)notifyId; (void)notifyCount; (void)common;
   if (powerInfo & (SCE_POWER_CB_APP_SUSPEND | SCE_POWER_CB_SYSTEM_SUSPEND))
-    g_pwr_event = 1;
-  else if (powerInfo & (SCE_POWER_CB_APP_RESUME | SCE_POWER_CB_SYSTEM_RESUME))
-    g_pwr_event = 2;
+    g_pwr_flags |= 1;
+  if (powerInfo & (SCE_POWER_CB_APP_RESUME | SCE_POWER_CB_SYSTEM_RESUME |
+                   SCE_POWER_CB_SYSTEM_RESUMING | SCE_POWER_CB_AFTER_SYSTEM_RESUME))
+    g_pwr_flags |= 2;
   return 0;
 }
 
@@ -218,16 +220,40 @@ void rt_applet_start(void) {
 
 void rt_applet_poll(void) {
   sceKernelCheckCallback();
-  int ev = g_pwr_event;
-  if (!ev) return;
-  g_pwr_event = 0;
-  if (ev == 1 && g_focused) {
-    g_focused = 0;
-    debugPrintf("[vita] power suspending -> pausing game & audio\n");
-    log_flush_ring();
-    port_focus_lost();
-  } else if (ev == 2 && !g_focused) {
+  int flags = g_pwr_flags;
+  if (flags & 1) {
+    g_pwr_flags &= ~1;
+    g_resume_delay = 0;
+    if (g_focused) {
+      g_focused = 0;
+      debugPrintf("[vita] power suspend -> pausing game & audio\n");
+      log_flush_ring();
+      port_focus_lost();
+    }
+    return;
+  }
+  if (flags & 2) {
+    g_pwr_flags &= ~2;
+    if (g_focused) {
+      /* User apps on Vita do not receive SUSPEND (masked by SCE_POWER_CB_VALID_MASK_NON_SYSTEM),
+       * only RESUME on wakeup: trigger onPause first so the game opens its Pause menu. */
+      g_focused = 0;
+      g_resume_delay = 3;
+      debugPrintf("[vita] power wakeup -> pausing game before resume\n");
+      log_flush_ring();
+      port_focus_lost();
+      return;
+    }
+    g_resume_delay = 0;
     debugPrintf("[vita] power resumed -> resuming game & audio\n");
+    port_focus_gaining();
+    g_focused = 1;
+    port_focus_gained();
+    log_flush_ring();
+    return;
+  }
+  if (g_resume_delay > 0 && --g_resume_delay == 0 && !g_focused) {
+    debugPrintf("[vita] wakeup pause processed -> resuming rendering & audio\n");
     port_focus_gaining();
     g_focused = 1;
     port_focus_gained();

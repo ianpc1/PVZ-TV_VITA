@@ -18,6 +18,7 @@
 #include "error.h"
 #include "pvz.h"
 #include "rt_apkfind.h"
+#include "rt_applet.h"
 #include "rt_settings.h"
 #include "rt_window.h"
 #include "util.h"
@@ -110,7 +111,9 @@ int main(int argc, char *argv[]) {
   }
 
   debugPrintf("[timing] entering port_run (constructors + activity + vitaGL)\n");
+  rt_applet_start();
   port_run();
+  rt_applet_stop();
 
   log_flush_ring();
   sceKernelExitProcess(0);
