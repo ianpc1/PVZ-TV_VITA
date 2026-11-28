@@ -190,6 +190,9 @@ static const CfgOpt k_opts[] = {
      "CPU at 1785 MHz while the game starts (until its first picture) and\n"
      "# inside loading frames (those over 50 ms), normal otherwise.",
      CFG_BOOL, NULL, N},
+    {"debug", "debug_log", "false",
+     "Write debug_*.log files to ux0:data/pvztv/ (false: no log files created; true: for bug reports).",
+     CFG_BOOL, NULL, N},
     {"debug", "gl_selftest", "false", "Graphics self-test picture at start-up.", CFG_BOOL, NULL, N},
     {"debug", "boot_log_on_screen", "false",
      "Show the start-up log on screen at every launch. Off: the log appears only\n"
@@ -249,6 +252,7 @@ static void apply(void) {
   g_cfg.xbox_scheme = rt_config_int("controls", "scheme") == 0;
   g_cfg.second_touch = rt_config_bool("touch", "second_finger_on_lawn");
   g_cfg.load_mod = rt_config_bool("debug", "load_touch_mod");
+  g_cfg.debug_log = rt_config_bool("debug", "debug_log");
   const RtConfig *rt = rt_config();
   g_cfg.boost = rt->boost;
   g_cfg.gl_selftest = rt->gl_selftest;

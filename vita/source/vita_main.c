@@ -30,6 +30,7 @@ unsigned int sceUserMainThreadStackSize = 512 * 1024;
 extern int port_load(const char *apk);
 extern void port_run(void);
 extern void vita_set_apk_role_path(int role, const char *path);
+extern void vita_log_enable(int on);
 
 static void mkdir_p(const char *path) {
   sceIoMkdir(path, 0777);
@@ -77,6 +78,7 @@ int main(int argc, char *argv[]) {
 
   dcr_path_prepare_dirs();
   dcr_config_load();
+  vita_log_enable(dcr_config()->debug_log);
   /* Force PS Vita native 960x544 resolution for Build 1 */
   dcr_window_set_size(960, 544);
 

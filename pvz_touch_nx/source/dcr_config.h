@@ -57,6 +57,7 @@ typedef struct {
   int res_w, res_h;      /* [display] resolution */
   int boost;             /* [performance] boost_cpu_when_loading */
   int gl_selftest;       /* [debug] gl_selftest */
+  int debug_log;         /* [debug] debug_log: write debug_*.log to SD */
   int boot_log;          /* [debug] boot_log_on_screen */
   int log_jni;           /* [debug] log_java_calls */
   int load_mod;          /* [debug] load_touch_mod: false runs without libHomura */

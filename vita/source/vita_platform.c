@@ -34,6 +34,7 @@ static Mutex g_log_lock;
 /* Buffer logs in 64 KB RAM ring by default (auto-flushes when full + on quit/crash)
  * instead of fopen/fwrite/fclose per line (~15 ms microSD stall per line during boot). */
 static volatile int g_log_quiet = 1;
+static volatile int g_log_enabled = 0;
 static u64 g_boot_us;
 void (*dcr_log_tap)(const char *line) = NULL;
 
@@ -53,13 +54,30 @@ void log_init(const char *root) {
     snprintf(g_log_path, sizeof g_log_path, "%s/debug_%llu.log",
              root, (unsigned long long)now);
   }
-  FILE *f = fopen(g_log_path, "wb");
-  if (f) fclose(f);
+}
+
+void vita_log_enable(int on) {
+  g_log_enabled = on ? 1 : 0;
+  if (g_log_enabled) {
+    FILE *f = fopen(g_log_path, "wb");
+    if (f) fclose(f);
+    log_flush_ring();
+  } else {
+    mutexLock(&g_log_lock);
+    g_ring_pos = 0;
+    mutexUnlock(&g_log_lock);
+  }
 }
 
 void log_set_quiet(int quiet) { g_log_quiet = quiet; }
 
 void log_flush_ring(void) {
+  if (!g_log_enabled) {
+    mutexLock(&g_log_lock);
+    g_ring_pos = 0;
+    mutexUnlock(&g_log_lock);
+    return;
+  }
   mutexLock(&g_log_lock);
   if (g_ring_pos > 0) {
     FILE *f = fopen(g_log_path, "ab");
@@ -98,6 +116,16 @@ void debugPrintf(const char *fmt, ...) {
   if (dcr_log_tap) dcr_log_tap(buf);
 
   mutexLock(&g_log_lock);
+  if (!g_log_enabled) {
+    /* Before dcr_config_load(), buffer early boot lines in RAM in case debug_log=true;
+     * once disabled, never touch the microSD. */
+    if (g_ring_pos + (size_t)n < RING_SZ) {
+      memcpy(g_ring + g_ring_pos, buf, (size_t)n);
+      g_ring_pos += (size_t)n;
+    }
+    mutexUnlock(&g_log_lock);
+    return;
+  }
   if (!g_log_quiet) {
     FILE *f = fopen(g_log_path, "ab");
     if (f) {
