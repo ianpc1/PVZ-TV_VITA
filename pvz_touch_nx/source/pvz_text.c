@@ -96,7 +96,8 @@ void pvz_text_ime_hidden(void) {
 int pvz_text_frame(void *focus, int x, int y, int w, int h) {
   int ret = 0;
   if (H.submit > 0 && --H.submit == 0) {
-    ret = focus != NULL && focus == H.field;
+    /* H.held stays 1 until hideIme(); comparing H.field can fail if captured before focus settled */
+    ret = H.held && focus != NULL;
     debugPrintf("[text] %s\n", ret ? "Return in the field" : "the field lost the focus: no Return");
   }
   if (!H.held)
