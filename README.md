@@ -12,6 +12,7 @@ Port de **Plants vs. Zombies TV Touch (v1.1.5 + Homura)** para **PlayStation Vit
 - `kubridge.skprx` y `fd_fix.skprx` (o `rePatch` compatible).
 - `libshacccg.suprx` (para shaders de `vitaGL`).
 - Tu propio APK (`PvZ-TV-v1.1.5-261124-release.apk`, disponible en [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV)) optimizado en `ux0:data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk`.
+- *(Opcional, para texturas y fuentes traducidas)* Un APK de PvZ Android TV en tu idioma de preferencia (**preferentemente versión 4.0.5**).
 
 ## Compilación (Linux + VitaSDK)
 ```bash
