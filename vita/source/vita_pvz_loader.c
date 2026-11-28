@@ -1137,6 +1137,32 @@ static void vita_draw_plant_preview(void *ctrl, void *g, int gx, int gy) {
   g_plant_draw_seed(g, seed, imitater, 0, 0u, 0u);
 }
 
+typedef void (*helptext_draw_fn)(void *widget, void *g);
+typedef void *(*imgfont_dup_fn)(void *font);
+typedef void (*imgfont_scale_fn)(void *font, double scale);
+
+static helptext_draw_fn g_orig_helptext_draw;
+static imgfont_dup_fn   g_imgfont_dup;
+static imgfont_scale_fn g_imgfont_scale;
+static void           **g_font_bt32;
+
+static void hook_helptext_draw(void *widget, void *g) {
+  if (widget && g_font_bt32 && *g_font_bt32) {
+    void **font_p = (void **)((char *)widget + 0x104);
+    if (*font_p == *g_font_bt32) {
+      static void *s_scaled;
+      if (!s_scaled && g_imgfont_dup && g_imgfont_scale) {
+        s_scaled = g_imgfont_dup(*g_font_bt32);
+        if (s_scaled)
+          g_imgfont_scale(s_scaled, 0.62);
+      }
+      if (s_scaled)
+        *font_p = s_scaled;
+    }
+  }
+  g_orig_helptext_draw(widget, g);
+}
+
 static void patch_vita_ui_tweaks(void) {
   uintptr_t fn_rx = so_try_find_addr_rx(&g_mod_game, "_ZN11TitleScreen4DrawEPN4Sexy8GraphicsE");
   if (fn_rx) {
@@ -1196,6 +1222,23 @@ static void patch_vita_ui_tweaks(void) {
         red_br[1] = 0xbf00u;
       }
       debugPrintf("[ui] enabled translucent plant preview in GamepadControls::DrawPreview\n");
+    }
+  }
+  /* Scale HelpTextWidget Controls page (page 2) font BrianneTod32 to 62%, matching pvz_touch_nx */
+  uintptr_t ht_ztv  = so_try_find_addr_rx(&g_mod_game, "_ZTV14HelpTextWidget");
+  uintptr_t ht_draw = so_try_find_addr_rx(&g_mod_game, "_ZN14HelpTextWidget4DrawEPN4Sexy8GraphicsE");
+  g_font_bt32       = (void **)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy17FONT_BRIANNETOD32E");
+  g_imgfont_dup     = (imgfont_dup_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy9ImageFont9DuplicateEv");
+  g_imgfont_scale   = (imgfont_scale_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy9ImageFont8SetScaleEd");
+  if (ht_ztv && ht_draw && g_font_bt32 && g_imgfont_dup && g_imgfont_scale) {
+    uintptr_t *vt = (uintptr_t *)(ht_ztv + 8);
+    for (int i = 0; i < 64; i++) {
+      if (vt[i] == ht_draw) {
+        g_orig_helptext_draw = (helptext_draw_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_helptext_draw;
+        debugPrintf("[ui] hooked HelpTextWidget::Draw (BrianneTod32 -> 62%%)\n");
+        break;
+      }
     }
   }
 }
