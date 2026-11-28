@@ -537,18 +537,17 @@ static void key_down_extras(int player, int keycode, int *swallow) {
         keycode == 102 ? 10 : 11 /* GAMEPAD_BUTTON_TL / TR */);
   }
 
-  /* In a level, forward D-pad (19..22) to the mod as GAMEPAD_BUTTON_DPAD_* (16..19)
-   * so GamepadControls::OnButtonDown steps the cursor one tile per press while
-   * pause/seed-chooser menus still receive the normal key event. */
-  if (keycode >= 19 && keycode <= 22 && pvz_ui_in_level() && pvz_game_ready()) {
+  /* In a level with the lawn focused (not paused / in a dialog / seed chooser),
+   * forward D-pad (19..22) to the mod as GAMEPAD_BUTTON_DPAD_* (16..19). */
+  void *ea = jni_class("com/transmension/mobile/EnhanceActivity")->obj;
+  if (keycode >= 19 && keycode <= 22 && pvz_ui_board_focused() && pvz_game_ready() &&
+      !(N.gaoji_paused && N.gaoji_paused(g_jni_env, ea))) {
     fn_i f = player == 0 ? N.p1_button : N.p2_button;
     if (f)
-      f(g_jni_env, jni_class("com/transmension/mobile/EnhanceActivity")->obj,
-        16 + (keycode - 19) /* GAMEPAD_BUTTON_DPAD_UP..RIGHT */);
+      f(g_jni_env, ea, 16 + (keycode - 19) /* GAMEPAD_BUTTON_DPAD_UP..RIGHT */);
   }
 
   /* The stop button / pause key with "advanced pause": the mod's own pause. */
-  void *ea = jni_class("com/transmension/mobile/EnhanceActivity")->obj;
   if (keycode == 98 && dcr_config()->special_pause && N.gaoji_pause && N.in_game &&
       pvz_game_ready() && N.in_game(g_jni_env, ea)) {
     N.gaoji_pause(g_jni_env, ea, N.gaoji_paused ? !N.gaoji_paused(g_jni_env, ea) : 1);
@@ -594,10 +593,12 @@ static void pad_poll(int p) {
       sent[p][i] = 0;
     }
   }
-  /* D-pad held repeats: scrolls lists in menus, steps tile-by-tile in a level. */
+  /* D-pad held repeats: scrolls lists in menus, steps tile-by-tile on focused lawn. */
   static int64_t dpad_next[NPLAYERS][4];
   const u64 held = padGetButtons(&g_pad[p]);
-  const int in_lvl = pvz_ui_in_level();
+  void *ea = jni_class("com/transmension/mobile/EnhanceActivity")->obj;
+  const int board_active = pvz_ui_board_focused() &&
+                           !(N.gaoji_paused && N.gaoji_paused(g_jni_env, ea));
   for (unsigned d = 0; d < 4; d++) {
     const unsigned i = sizeof k_keys / sizeof k_keys[0] - 4 + d; /* the table ends with the D-pad */
     if (!(held & k_keys[i].button) || !sent[p][i] || (swallowed[p] & k_keys[i].button)) {
@@ -606,13 +607,12 @@ static void pad_poll(int p) {
     }
     const int64_t t = now_ms();
     if (!dpad_next[p][d]) {
-      dpad_next[p][d] = t + (in_lvl ? 220 : 380); /* its press moved once already */
+      dpad_next[p][d] = t + (board_active ? 220 : 380); /* its press moved once already */
     } else if (t >= dpad_next[p][d]) {
-      if (in_lvl) {
+      if (board_active) {
         fn_i f = p == 0 ? N.p1_button : N.p2_button;
         if (f && pvz_game_ready())
-          f(g_jni_env, jni_class("com/transmension/mobile/EnhanceActivity")->obj,
-            16 + (sent[p][i] - 19));
+          f(g_jni_env, ea, 16 + (sent[p][i] - 19));
       } else {
         send_key(p, KEY_UP, sent[p][i]);
         send_key(p, KEY_DOWN, sent[p][i]);

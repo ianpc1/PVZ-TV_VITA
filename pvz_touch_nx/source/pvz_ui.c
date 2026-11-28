@@ -86,8 +86,10 @@ static const int k_extras[] = {15, 16, 17, 18, 19}; /* back pot, store, zen, alm
 
 static fn_find_widget find_widget;
 static volatile int g_in_level;
+static volatile int g_board_focused;
 
 int pvz_ui_in_level(void) { return g_in_level; }
+int pvz_ui_board_focused(void) { return g_board_focused; }
 
 static int shown(void *w) { return w && BYTE(w, W_VISIBLE) && !BYTE(w, W_DISABLED); }
 
@@ -238,10 +240,14 @@ void pvz_ui_frame(void) {
     if (!lawn_app || !set_focus)
       debugPrintf("[ui] engine symbols missing: help-screen focus fix off\n");
   }
-  g_in_level = lawn_app && *lawn_app && AT(*lawn_app, APP_BOARD) != NULL;
-  if (!lawn_app || !set_focus || !*lawn_app)
+  void *board = (lawn_app && *lawn_app) ? AT(*lawn_app, APP_BOARD) : NULL;
+  g_in_level = board != NULL;
+  if (!lawn_app || !set_focus || !*lawn_app) {
+    g_board_focused = 0;
     return;
+  }
   void *app = *lawn_app, *wm = AT(app, APP_WIDGET_MANAGER), *help = AT(app, APP_HELP_SCREEN);
+  g_board_focused = board != NULL && wm != NULL && AT(wm, WM_FOCUS) == board;
   if (!wm)
     return;
   text_field_focus(app, wm, inject_key);

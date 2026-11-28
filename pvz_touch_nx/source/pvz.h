@@ -88,5 +88,6 @@ void pvz_mod_feature(int num, int value, int on);
 #define PVZ_FEATURE_LEVEL_JUMP_DIALOG 81
 /* pvz_ui.c: a level is up (LawnApp::mBoard) */
 int pvz_ui_in_level(void);
+int pvz_ui_board_focused(void);
 
 #endif
