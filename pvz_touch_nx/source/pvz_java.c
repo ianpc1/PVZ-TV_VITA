@@ -229,6 +229,11 @@ H(h_hideIme) {
   return jv_none();
 }
 
+H(h_setInputCookie) {
+  pvz_text_set_cookie(a[0].j);
+  return jv_none();
+}
+
 H(h_showIme) {
   /* An edit field asked for the keyboard: same path as the dialog, with the
    * field's current text. */
@@ -379,7 +384,7 @@ const JMethodDef jni_method_defs[] = {
     {NV, "setText", "(" S ")V", h_setText},
     {NV, "setText", "(" S "II)V", h_setText},
     {NV, "setSelection", "(II)V", h_ime_log},
-    {NV, "setInputCookie", "(J)V", h_ime_log},
+    {NV, "setInputCookie", "(J)V", h_setInputCookie},
     {NV, "setInputType", "(I)V", h_ime_log},
     {NV, "setImeOptions", "(I)V", h_ime_log},
     {NV, "getDensity", "()F", h_getDensity},

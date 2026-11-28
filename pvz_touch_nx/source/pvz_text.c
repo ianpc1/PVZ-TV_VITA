@@ -87,6 +87,10 @@ void pvz_text_input_request(int mod, int mode, const char *title, const char *hi
               R.title, R.hint, R.initial, mod == PVZ_TEXT_IME ? ": the keyboard on A (or a tap) on the field" : "");
 }
 
+static volatile jlong g_ime_cookie;
+
+void pvz_text_set_cookie(jlong cookie) { g_ime_cookie = cookie; }
+
 void pvz_text_ime_hidden(void) {
   mutexLock(&g_lock);
   H.held = 0;
@@ -152,8 +156,7 @@ static void reply(int mod, const char *text) {
     JObj *s = jni_str(text);
     const jint end = utf16_len(text);
     if (f)
-      f(g_jni_env, g_view, pvz_native_handle(), s, end, end,
-        (jlong)(armTicksToNs(armGetSystemTick()) / 1000000ull));
+      f(g_jni_env, g_view, pvz_native_handle(), s, end, end, g_ime_cookie);
     jni_release(s);
     if (f)
       H.submit = SUBMIT_FRAMES;

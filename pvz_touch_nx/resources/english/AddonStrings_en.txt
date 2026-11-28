@@ -1000,3 +1000,9 @@ Exit
 
 [SWITCH_BACK]
 <B>  Back
+
+[CONTROLS]
+Profiles
+
+[CHANGE_USER_FORBID]
+Cannot switch profiles during a game.

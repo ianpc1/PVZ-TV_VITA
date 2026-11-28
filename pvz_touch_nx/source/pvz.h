@@ -36,6 +36,7 @@ void pvz_text_input_request(int mod, int mode, const char *title, const char *hi
  * press Return in it now); A down (1: the keyboard comes up for it, so the
  * game does not get the A); a touch down, in game pixels */
 void pvz_text_ime_hidden(void);
+void pvz_text_set_cookie(jlong cookie);
 int pvz_text_frame(void *focus, int x, int y, int w, int h);
 int pvz_text_press_a(void);
 void pvz_text_touch(float x, float y);
