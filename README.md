@@ -23,12 +23,12 @@ cmake --build build -j4
 Esto genera `build/eboot.bin` y `build/pvztv_vita.vpk`.
 
 ## Preparación del APK optimizado (PC)
-Descarga `PvZ-TV-v1.1.5-261124-release.apk` desde [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV) y colócalo en `APK/` (y opcionalmente `PvZTouchTVFix 4.0.5 [28-08-24].apk` si quieres inyectar las texturas y fuentes en inglés), luego ejecuta:
+Descarga `PvZ-TV-v1.1.5-261124-release.apk` desde [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV) y colócalo en `APK/`. Si quieres las texturas y fuentes en inglés, español u otro idioma, puedes usar **cualquier APK de PvZ Android TV en tu idioma de preferencia** pasándolo como argumento a `inject_en_menu.py`:
 ```bash
 python3 tools/shrink_fonts_apk.py
 python3 tools/shrink_reanim_apk.py
-python3 tools/inject_en_menu.py    # opcional: texturas y fuentes en inglés
-python3 tools/shrink_sfx_apk.py    # convierte SFX .ogg -> .wav PCM
+python3 tools/inject_en_menu.py APK/tu_apk_idioma.apk   # opcional: inyecta texturas/fuentes de tu idioma
+python3 tools/shrink_sfx_apk.py                         # convierte SFX .ogg -> .wav PCM
 ```
 Copia `ux0_data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk` a `ux0:data/pvztv/` e instala `build/pvztv_vita.vpk` con VitaShell.
 
