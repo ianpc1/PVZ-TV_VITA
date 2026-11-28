@@ -112,8 +112,9 @@ def extract_atlas_pngs(zen: zipfile.ZipFile, xml_path: str) -> dict[str, bytes]:
 def main():
     en_apk = sys.argv[1] if len(sys.argv) > 1 else EN_APK
     target = sys.argv[2] if len(sys.argv) > 2 else TARGET_APK
+    cn_apk = sys.argv[3] if len(sys.argv) > 3 else CN_APK
 
-    with zipfile.ZipFile(en_apk, "r") as zen, zipfile.ZipFile(CN_APK, "r") as zcn:
+    with zipfile.ZipFile(en_apk, "r") as zen, zipfile.ZipFile(cn_apk, "r") as zcn:
         replacements = extract_atlas_pngs(zen, "assets/files/reanim/mainmenu3/menu-atlas.xml")
         en_names = {n.lower(): n for n in zen.namelist()}
         cn_names = {n.lower(): n for n in zcn.namelist()}
