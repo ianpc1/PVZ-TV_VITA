@@ -13,7 +13,7 @@
 ## Requirements
 - `kubridge.skprx` and `fd_fix.skprx` (or compatible `rePatch`).
 - `libshacccg.suprx` (required for `vitaGL` shaders).
-- Your own `PvZ-TV-v1.1.5-261124-release.apk` (available at [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV)) optimized to `ux0:data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk`.
+- Your own PvZ-TV APK (available at [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV)) optimized to `ux0:data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk`.
 - *(Optional, for translated textures & fonts)* Any PvZ Android TV APK in your preferred language (**preferably version 4.0.5**).
 
 ## Building (Linux + VitaSDK)
@@ -25,13 +25,13 @@ cmake --build build -j$(nproc)
 Outputs `build/eboot.bin` and `build/pvztv_vita.vpk`.
 
 ## Preparing the Optimized APK (PC)
-Download `PvZ-TV-v1.1.5-261124-release.apk` from [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV) and run the all-in-one optimizer (optionally pass `--lang` with any PvZ Android TV APK in your preferred language, preferably 4.0.5):
+Download the latest PvZ-TV APK from [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV) and run the all-in-one optimizer (optionally pass `--lang` with any PvZ Android TV APK in your preferred language, preferably 4.0.5):
 ```bash
 # With translated textures & fonts (English / Spanish / etc., preferably 4.0.5):
-python3 tools/build_vita_apk.py APK/PvZ-TV-v1.1.5-261124-release.apk --lang APK/your_language.apk
+python3 tools/build_vita_apk.py APK/PvZ-TV.apk --lang APK/your_language.apk
 
 # Or base APK only:
-python3 tools/build_vita_apk.py APK/PvZ-TV-v1.1.5-261124-release.apk
+python3 tools/build_vita_apk.py APK/PvZ-TV.apk
 ```
 Copy `ux0_data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk` to `ux0:data/pvztv/` and install `build/pvztv_vita.vpk` via VitaShell.
 

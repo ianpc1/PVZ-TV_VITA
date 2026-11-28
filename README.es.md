@@ -13,7 +13,7 @@ Port de **Plants vs. Zombies TV Touch (v1.1.5 + Homura)** para **PlayStation Vit
 ## Requisitos
 - `kubridge.skprx` y `fd_fix.skprx` (o `rePatch` compatible).
 - `libshacccg.suprx` (para shaders de `vitaGL`).
-- Tu propio APK (`PvZ-TV-v1.1.5-261124-release.apk`, disponible en [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV)) optimizado en `ux0:data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk`.
+- Tu propio APK de PvZ-TV (disponible en [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV)) optimizado en `ux0:data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk`.
 - *(Opcional, para texturas y fuentes traducidas)* Un APK de PvZ Android TV en tu idioma de preferencia (**preferentemente versión 4.0.5**).
 
 ## Compilación (Linux + VitaSDK)
@@ -25,13 +25,13 @@ cmake --build build -j$(nproc)
 Esto genera `build/eboot.bin` y `build/pvztv_vita.vpk`.
 
 ## Preparación del APK optimizado (PC)
-Descarga `PvZ-TV-v1.1.5-261124-release.apk` desde [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV) y ejecuta el script unificado (puedes añadir `--lang` con cualquier APK de PvZ Android TV en tu idioma de preferencia, preferentemente 4.0.5):
+Descarga la última versión del APK desde [PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV) y ejecuta el script unificado (puedes añadir `--lang` con cualquier APK de PvZ Android TV en tu idioma de preferencia, preferentemente 4.0.5):
 ```bash
 # Con idioma traducido (inglés / español / etc., preferentemente 4.0.5):
-python3 tools/build_vita_apk.py APK/PvZ-TV-v1.1.5-261124-release.apk --lang APK/tu_apk_idioma.apk
+python3 tools/build_vita_apk.py APK/PvZ-TV.apk --lang APK/tu_apk_idioma.apk
 
 # O solo con el APK base:
-python3 tools/build_vita_apk.py APK/PvZ-TV-v1.1.5-261124-release.apk
+python3 tools/build_vita_apk.py APK/PvZ-TV.apk
 ```
 Copia `ux0_data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk` a `ux0:data/pvztv/` e instala `build/pvztv_vita.vpk` con VitaShell.
 

@@ -8,8 +8,8 @@ Runs the full verified optimization pipeline on a base PvZ-TV v1.1.5 APK:
   4. shrink_sfx_apk.py     (convert 222 short SFX .ogg -> 22050 Hz mono PCM .wav, ZIP_STORED)
 
 Usage:
-  python3 tools/build_vita_apk.py APK/PvZ-TV-v1.1.5-261124-release.apk
-  python3 tools/build_vita_apk.py APK/PvZ-TV-v1.1.5-261124-release.apk --lang "APK/PvZTouchTVFix 4.0.5 [28-08-24].apk"
+  python3 tools/build_vita_apk.py APK/PvZ-TV.apk
+  python3 tools/build_vita_apk.py APK/PvZ-TV.apk --lang APK/your_language.apk
 """
 import argparse
 import os
@@ -28,7 +28,7 @@ def run_step(title: str, script: str, args: list[str]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build optimized PvZ-TV APK for PS Vita.")
-    ap.add_argument("base_apk", help="Path to PvZ-TV-v1.1.5-261124-release.apk")
+    ap.add_argument("base_apk", help="Path to the base PvZ-TV APK")
     ap.add_argument("--lang", dest="lang_apk", default=None,
                     help="Optional PvZ Android TV APK in your preferred language (preferably 4.0.5)")
     ap.add_argument("-o", "--output", default=DEFAULT_OUT,
