@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_OUT = "ux0_data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk"
+DEFAULT_OUT = "ux0_data/pvztv/PvZ-TV-vita-opt.apk"
 
 
 def run_step(title: str, script: str, args: list[str]) -> None:
@@ -56,7 +56,7 @@ def main() -> None:
 
     sz_mb = os.path.getsize(args.output) / (1024 * 1024)
     print(f"\nReady! Optimized PS Vita APK: {args.output} ({sz_mb:.1f} MB)")
-    print("Copy it to: ux0:data/pvztv/PvZ-TV-v1.1.5-vita-opt.apk")
+    print("Copy it to: ux0:data/pvztv/PvZ-TV-vita-opt.apk")
 
 
 if __name__ == "__main__":
