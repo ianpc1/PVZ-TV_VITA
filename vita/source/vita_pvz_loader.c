@@ -1292,6 +1292,84 @@ static void patch_vita_ui_tweaks(void) {
   }
 }
 
+typedef int   (*lawnapp_process_msg_fn)(void *app, void *event);
+typedef int   (*gamepad_get_idx_fn)(void *app, int dev_id, int sub_id);
+typedef void *(*gamepad_get_fn)(void *app, int idx);
+typedef void  (*gamepad_check_ev_fn)(void *gamepad, void *event);
+typedef void  (*gamepad_update_fn)(void *self, uint32_t dt_bits);
+
+static lawnapp_process_msg_fn g_orig_lawnapp_process_msg;
+static gamepad_get_idx_fn     g_gamepad_get_idx;
+static gamepad_get_fn         g_gamepad_get;
+static gamepad_check_ev_fn    g_gamepad_check_ev;
+static gamepad_update_fn      g_orig_gamepad_update;
+
+/* Sexy::GamepadApp::ProcessMessage only compares (event->mDeviceId << 16) against
+ * mGamepads[i]->mDeviceId, ignoring mSubId (+12), so Gamepad::CheckEvent never runs
+ * and IsButtonDown() always reads false (breaking hold-O shovel, Square butter, L/R). */
+static int hook_lawnapp_process_message(void *app, void *event) {
+  if (app && event && g_gamepad_get_idx && g_gamepad_get && g_gamepad_check_ev) {
+    uint32_t ev_type = *(const uint32_t *)((const char *)event + 0);
+    if (ev_type == 1u || ev_type == 2u) {
+      int dev_id = *(const int *)((const char *)event + 8);
+      int sub_id = *(const int *)((const char *)event + 12);
+      int idx = g_gamepad_get_idx(app, dev_id, sub_id);
+      if (idx >= 0) {
+        void *gp = g_gamepad_get(app, idx);
+        if (gp)
+          g_gamepad_check_ev(gp, event);
+      }
+    }
+  }
+  return g_orig_lawnapp_process_msg(app, event);
+}
+
+/* Complete shovel dig as soon as the 1.3 s ring fills while O is still held. */
+static void hook_gamepad_controls_update(void *self, uint32_t dt_bits) {
+  if (self && *(const int *)((const char *)self + 0x60) == 8 &&
+      *(const float *)((const char *)self + 0x68) > 1.3f) {
+    typedef void (*goto_state_fn)(void *, int);
+    void **vtbl = *(void ***)self;
+    ((goto_state_fn)vtbl[13])(self, 1); /* vtable+0x34 = GotoState(NORMAL) */
+  }
+  g_orig_gamepad_update(self, dt_bits);
+}
+
+static void install_gamepad_hooks(void) {
+  uintptr_t app_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTV7LawnApp");
+  uintptr_t app_pm  = so_try_find_addr_rx(&g_mod_game, "_ZN7LawnApp14ProcessMessageERN4Sexy5EventE");
+  if (!app_pm)
+    app_pm = so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy10GamepadApp14ProcessMessageERNS_5EventE");
+  g_gamepad_get_idx  = (gamepad_get_idx_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy10GamepadApp15GetGamepadIndexEii");
+  g_gamepad_get      = (gamepad_get_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy10GamepadApp10GetGamepadEi");
+  g_gamepad_check_ev = (gamepad_check_ev_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy7Gamepad10CheckEventERKNS_5EventE");
+  if (app_ztv && app_pm && g_gamepad_get_idx && g_gamepad_get && g_gamepad_check_ev) {
+    uintptr_t *vt = (uintptr_t *)(app_ztv + 8);
+    for (int i = 0; i < 256; i++) {
+      if (vt[i] == app_pm) {
+        g_orig_lawnapp_process_msg = (lawnapp_process_msg_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_lawnapp_process_message;
+        debugPrintf("[input] hooked LawnApp::ProcessMessage at vtable[%d] (held buttons)\n", i);
+        break;
+      }
+    }
+  }
+
+  uintptr_t gp_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTV15GamepadControls");
+  uintptr_t gp_upd = so_try_find_addr_rx(&g_mod_game, "_ZN15GamepadControls6UpdateEf");
+  if (gp_ztv && gp_upd) {
+    uintptr_t *vt = (uintptr_t *)(gp_ztv + 8);
+    for (int i = 0; i < 32; i++) {
+      if (vt[i] == gp_upd) {
+        g_orig_gamepad_update = (gamepad_update_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_gamepad_controls_update;
+        debugPrintf("[input] hooked GamepadControls::Update at vtable[%d] (auto-dig)\n", i);
+        break;
+      }
+    }
+  }
+}
+
 static void defer_game_constructors(void) {
   g_mod_game.init_on_dlopen = 1;
   debugPrintf("[boot] %s constructors deferred to dlopen\n", PVZ_LIB_GAME);
@@ -1302,6 +1380,7 @@ void pvz_run_constructors(void) {
   debugPrintf("[boot] %s constructors done\n", PVZ_LIB_NATIVE);
 
   if (!with_mod()) {
+    install_gamepad_hooks();
     defer_game_constructors();
     install_es11_purge_hook();
     return;
@@ -1312,6 +1391,7 @@ void pvz_run_constructors(void) {
   so_execute_init_array(&g_mod_homura);
   install_imagelib_texcache_hook();
   patch_vita_ui_tweaks();
+  install_gamepad_hooks();
   g_hook_phase = 0;
   u64 t1 = armGetSystemTick();
   dcr_stdio_flush_repeats();
