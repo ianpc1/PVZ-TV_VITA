@@ -1297,12 +1297,19 @@ typedef int   (*gamepad_get_idx_fn)(void *app, int dev_id, int sub_id);
 typedef void *(*gamepad_get_fn)(void *app, int idx);
 typedef void  (*gamepad_check_ev_fn)(void *gamepad, void *event);
 typedef void  (*gamepad_update_fn)(void *self, uint32_t dt_bits);
+typedef void  (*draw_dig_ind_fn)(void *self, void *g, uint32_t x_bits,
+                                 uint32_t y_bits, uint32_t pct_bits);
+typedef void  (*gfx_set_color_fn)(void *g, const int *rgba);
+typedef void  (*gfx_set_colorize_fn)(void *g, int on);
 
 static lawnapp_process_msg_fn g_orig_lawnapp_process_msg;
 static gamepad_get_idx_fn     g_gamepad_get_idx;
 static gamepad_get_fn         g_gamepad_get;
 static gamepad_check_ev_fn    g_gamepad_check_ev;
 static gamepad_update_fn      g_orig_gamepad_update;
+static draw_dig_ind_fn        g_orig_draw_dig_ind;
+static gfx_set_color_fn       g_gfx_set_color;
+static gfx_set_colorize_fn    g_gfx_set_colorize;
 
 /* Sexy::GamepadApp::ProcessMessage only compares (event->mDeviceId << 16) against
  * mGamepads[i]->mDeviceId, ignoring mSubId (+12), so Gamepad::CheckEvent never runs
@@ -1335,6 +1342,18 @@ static void hook_gamepad_controls_update(void *self, uint32_t dt_bits) {
   g_orig_gamepad_update(self, dt_bits);
 }
 
+/* DrawPreview leaves SetColorizeImages(true) + dark recharging grey active on g,
+ * turning the shovel dig indicator into a black circle on levels with a seed bank. */
+static void hook_draw_dig_indicator(void *self, void *g, uint32_t x_bits,
+                                    uint32_t y_bits, uint32_t pct_bits) {
+  if (g && g_gfx_set_color && g_gfx_set_colorize) {
+    static const int k_white[4] = {255, 255, 255, 255};
+    g_gfx_set_color(g, k_white);
+    g_gfx_set_colorize(g, 0);
+  }
+  g_orig_draw_dig_ind(self, g, x_bits, y_bits, pct_bits);
+}
+
 static void install_gamepad_hooks(void) {
   uintptr_t app_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTV7LawnApp");
   uintptr_t app_pm  = so_try_find_addr_rx(&g_mod_game, "_ZN7LawnApp14ProcessMessageERN4Sexy5EventE");
@@ -1365,6 +1384,34 @@ static void install_gamepad_hooks(void) {
         vt[i] = (uintptr_t)&hook_gamepad_controls_update;
         debugPrintf("[input] hooked GamepadControls::Update at vtable[%d] (auto-dig)\n", i);
         break;
+      }
+    }
+  }
+
+  /* Reset Graphics colorize state at DrawDigIndicator entry (requires writable code + pool) */
+  if (g_pool) {
+    uintptr_t dig_rx = so_try_find_addr_rx(&g_mod_game, "_ZN15GamepadControls16DrawDigIndicatorEPN4Sexy8GraphicsEfff");
+    g_gfx_set_color    = (gfx_set_color_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy8Graphics8SetColorERKNS_5ColorE");
+    g_gfx_set_colorize = (gfx_set_colorize_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy8Graphics17SetColorizeImagesEb");
+    if (dig_rx && g_gfx_set_color && g_gfx_set_colorize) {
+      uintptr_t dig_va = dig_rx & ~1u;
+      uint16_t *code = (uint16_t *)dig_va;
+      /* stmdb sp!, {r4-r11, lr}; vpush {d8-d13}; sub.w sp, sp, #9600 (12 bytes, no PC-rel) */
+      if (code[0] == 0xe92d && code[1] == 0x4ff0 && code[2] == 0xed2d &&
+          code[3] == 0x8b0c && code[4] == 0xf5ad && code[5] == 0x5d16) {
+        uint16_t *tramp = (uint16_t *)cs_mmap(32, 0, NULL);
+        if (tramp) {
+          memcpy(tramp, code, 12);
+          tramp[6] = 0xf8df; tramp[7] = 0xf000; /* ldr.w pc, [pc, #0] */
+          *(uint32_t *)(tramp + 8) = (uint32_t)((dig_va + 12) | 1u);
+          g_orig_draw_dig_ind = (draw_dig_ind_fn)((uintptr_t)tramp | 1u);
+          uint16_t patch[6];
+          patch[0] = 0xf8df; patch[1] = 0xf000; /* ldr.w pc, [pc, #0] */
+          *(uint32_t *)(patch + 2) = (uint32_t)((uintptr_t)&hook_draw_dig_indicator | 1u);
+          patch[4] = 0xbf00; patch[5] = 0xbf00; /* nop; nop */
+          memcpy(code, patch, sizeof patch);
+          debugPrintf("[ui] hooked GamepadControls::DrawDigIndicator (reset colorize)\n");
+        }
       }
     }
   }
