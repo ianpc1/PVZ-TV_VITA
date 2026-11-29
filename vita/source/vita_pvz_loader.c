@@ -220,6 +220,54 @@ static int fix_linux_cacheflush(so_module *m) {
   return n;
 }
 
+/* Fix upstream Homura bug in GamepadControls::UpdateStates: its seed-bank
+ * bounds check tests (mGamepadState - 6) <= 2 (states 6, 7, 8), mistakenly
+ * including STATE_SHOVEL (8) and cancelling digging in levels without a seed
+ * bank (e.g. Level 1-5 shovel tutorial). Scan executable segments by Thumb
+ * pattern (register- and offset-independent) and narrow to <= 1 (states 6, 7). */
+static int patch_homura_shovel_guard(so_module *m) {
+  int patched = 0;
+  for (int i = 0; i < m->phnum; i++) {
+    const Elf32_Phdr *ph = &m->phdr[i];
+    if (ph->p_type != PT_LOAD || !(ph->p_flags & PF_X) || ph->p_filesz < 32)
+      continue;
+    uint16_t *h = (uint16_t *)((uintptr_t)((uint8_t *)m->load_base + ph->p_vaddr + 1) & ~1u);
+    size_t nh = ph->p_filesz / 2;
+    for (size_t k = 0; k + 16 < nh; k++) {
+      /* ldr rD, [rB, #0x60] : 0110 1110 00 rB[2:0] rD[2:0] (imm5=24 -> 0x6E00..0x6E3F) */
+      if ((h[k] & 0xFFC0u) != 0x6E00u)
+        continue;
+      uint16_t rB = (h[k] >> 3) & 7u;
+      uint16_t rD = h[k] & 7u;
+      /* subs rT, rD, #6 : 0001 1111 10 rD[2:0] rT[2:0] (imm3=6 -> 0x1F80..0x1FBF) */
+      if ((h[k + 1] & 0xFFF8u) != (uint16_t)(0x1F80u | (rD << 3)))
+        continue;
+      uint16_t rT = h[k + 1] & 7u;
+      /* cmp rT, #2; bhi.n ... */
+      if (h[k + 2] != (uint16_t)(0x2802u | (rT << 8)) || (h[k + 3] & 0xFF00u) != 0xD800u)
+        continue;
+      /* Confirm ldr.w rX, [rB, #0xb4] (mSelectedSeedIndex) within next 12 halfwords */
+      int has_seed_idx = 0;
+      for (size_t j = k + 4; j + 1 < k + 16; j++) {
+        if (h[j] == (uint16_t)(0xF8D0u | rB) && (h[j + 1] & 0x0FFFu) == 0x00B4u) {
+          has_seed_idx = 1;
+          break;
+        }
+      }
+      if (!has_seed_idx)
+        continue;
+      h[k + 2] = (uint16_t)(0x2801u | (rT << 8)); /* cmp rT, #1 */
+      debugPrintf("[ui] patched Homura GamepadControls::UpdateStates shovel guard (+0x%x)\n",
+                  (unsigned)(ph->p_vaddr + (k + 2) * 2));
+      patched++;
+      break;
+    }
+    if (patched)
+      break;
+  }
+  return patched;
+}
+
 /* ============================================================= loading */
 static int load_one(so_module *mod, const char *name) {
   char path[512];
@@ -264,18 +312,7 @@ int pvz_load_modules(void) {
   }
   int ncf = fix_linux_cacheflush(&g_mod_homura);
   debugPrintf("[hook] patched %d Linux cacheflush syscalls in %s\n", ncf, PVZ_LIB_HOMURA);
-
-  /* Fix upstream Homura bug in GamepadControls::UpdateStates (0x1b77be):
-   * its seed-bank bounds check tests (state - 6) <= 2 (states 6, 7, 8), which
-   * mistakenly includes STATE_SHOVEL (8) and cancels digging in levels without
-   * a seed bank (e.g. Level 1-5 shovel tutorial). Narrow to <= 1 (states 6, 7). */
-  if (g_mod_homura.load_base) {
-    uint16_t *p = (uint16_t *)((uint8_t *)g_mod_homura.load_base + 0x1b77beu);
-    if (p[0] == 0x6e22u && p[1] == 0x1f90u && p[2] == 0x2802u && p[3] == 0xd80fu) {
-      p[2] = 0x2801u; /* cmp r0, #1 */
-      debugPrintf("[ui] patched Homura GamepadControls::UpdateStates shovel state guard\n");
-    }
-  }
+  patch_homura_shovel_guard(&g_mod_homura);
 
   so_finalize(&g_mod_native);
   so_finalize(&g_mod_homura);
