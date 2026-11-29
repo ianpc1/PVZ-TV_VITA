@@ -1006,3 +1006,180 @@ Profiles
 
 [CHANGE_USER_FORBID]
 Cannot switch profiles during a game.
+
+[ACHIEVEMENT_HOME_SECURITY]
+Home Lawn Security
+
+[ACHIEVEMENT_HOME_SECURITY_TEXT]
+Complete Adventure Mode.
+
+[ACHIEVEMENT_MORTICULTURALIST]
+Morticulturalist
+
+[ACHIEVEMENT_MORTICULTURALIST_TEXT]
+Collect all 49 plants.
+
+[ACHIEVEMENT_IMMORTAL]
+Alive and Planting
+
+[ACHIEVEMENT_IMMORTAL_TEXT]
+Survive 40 waves in any Endless mode.
+
+[ACHIEVEMENT_SOILPLANTS]
+Soil Your Plants
+
+[ACHIEVEMENT_SOILPLANTS_TEXT]
+Plant 10 Peashooters in a single level.
+
+[ACHIEVEMENT_CLOSESHAVE]
+Close Shave
+
+[ACHIEVEMENT_CLOSESHAVE_TEXT]
+Win any level after using all lawn mowers.
+
+[ACHIEVEMENT_CHOMP]
+Nom Nom Nom
+
+[ACHIEVEMENT_CHOMP_TEXT]
+Win a level using only Sunflowers, Wall-nuts, and Chompers.
+
+[ACHIEVEMENT_VERSUS]
+Versus
+
+[ACHIEVEMENT_VERSUS_TEXT]
+Get a 5-win streak in VS Mode.
+
+[ACHIEVEMENT_GARG]
+Crash of the Titan
+
+[ACHIEVEMENT_GARG_TEXT]
+Defeat a Gargantuar.
+
+[ACHIEVEMENT_COOP]
+ZFF's 4 Evr
+
+[ACHIEVEMENT_COOP_TEXT]
+Beat the Co-op Bowling level.
+
+[ACHIEVEMENT_SHOP]
+Shopaholic
+
+[ACHIEVEMENT_SHOP_TEXT]
+Spend 25,000 coins in Crazy Dave's shop.
+Spent: {coin}
+
+[ACHIEVEMENT_EXPLODONATOR]
+Explodonator
+
+[ACHIEVEMENT_EXPLODONATOR_TEXT]
+Blow up 10 zombies with a single Cherry Bomb.
+
+[ACHIEVEMENT_TREE]
+Smarty Branches
+
+[ACHIEVEMENT_TREE_TEXT]
+Grow the Tree of Wisdom to 100 feet.
+
+[ACHIEVEMENT_GRANTED]
+Achievement Unlocked: {achievement}!
+
+[CROW_SELECTION_-1]
+Achievements.
+
+[LEADERBOARD_STREAK]
+Best Streak
+{STREAK}
+
+[TRASH_HEIGHT]
+{HEIGHT} ft
+
+[POOL_PARTY]
+Pool Party
+
+[ZOMBIE_BOSS_WANTS]
+Dr. Zomboss chose this
+
+[COOP_FINAL_BOSS_HARD]
+Co-op: Dr. Zomboss (Hard)
+
+[RED_STINGER]
+Red Stinger
+
+[RED_STINGER_TOOLTIP]
+Fires at full power near your house,
+becomes more defensive further away.
+
+[LIGHTNING_REED]
+Lightning Reed
+
+[LIGHTNING_REED_TOOLTIP]
+Zaps the nearest zombie with lightning
+that arcs to nearby zombies.
+
+[BUTTERED_POPCORN]
+Buttered Popcorn
+
+[GRAVEDIGGER_ZOMBIE]
+Gravedigger Zombie
+
+[GRAVEDIGGER_ZOMBIE_DESCRIPTION_HEADER]
+Digs up damaged graves to reclaim brains
+and immediately spawns a bone pile.
+
+[SKELETON_ZOMBIE]
+Skeleton Zombie
+
+[SKELETON_ZOMBIE_DESCRIPTION_HEADER]
+Leaves a bone pile on death
+and revives after a short time.
+
+[PIGEON_FEEDER_ZOMBIE]
+Pigeon Feeder Zombie
+
+[PIGEON_FEEDER_ZOMBIE_DESCRIPTION_HEADER]
+Periodically summons a flock of zombie pigeons nearby.
+
+[CROW_SELECTION_DLC]
+Create your own zombie.
+
+[ZOMBATAR_DELETE_HEADER]
+Delete this Zombatar?
+
+[ZOMBATAR_DELETE_BODY]
+Are you sure you want to delete this Zombatar?
+
+[ZOMBATAR_DELETE_BUTTON]
+Delete
+
+[ZOMBATAR_SAVE_BUTTON]
+Save
+
+[ZOMBATAR_COLOR_ITEM_NOT_CHOSEN]
+Please select a Zombatar item first.
+
+[ZOMBATAR_FINISHED_WARNING_HEADER]
+Warning!
+
+[ZOMBATAR_FEATURE_DESCRIPTION]
+Customize your own Zombatar here.
+
+[ZOMBATAR_ACCEPT_ULA_BUTTON]
+I Accept
+
+[ZOMBATAR_NEW_BUTTON]
+New Zombatar
+
+[ZOMBATAR_NEW_HEADER]
+Create New Zombatar?
+
+[VS]
+VS
+
+[LAN_MULTIPLAYER]
+LAN Multiplayer
+
+[MP_VS_LEGACY_MODE]
+VS Legacy Mode
+
+[JOIN_AVAILABLE]
+Available
