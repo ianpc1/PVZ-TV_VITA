@@ -265,6 +265,18 @@ int pvz_load_modules(void) {
   int ncf = fix_linux_cacheflush(&g_mod_homura);
   debugPrintf("[hook] patched %d Linux cacheflush syscalls in %s\n", ncf, PVZ_LIB_HOMURA);
 
+  /* Fix upstream Homura bug in GamepadControls::UpdateStates (0x1b77be):
+   * its seed-bank bounds check tests (state - 6) <= 2 (states 6, 7, 8), which
+   * mistakenly includes STATE_SHOVEL (8) and cancels digging in levels without
+   * a seed bank (e.g. Level 1-5 shovel tutorial). Narrow to <= 1 (states 6, 7). */
+  if (g_mod_homura.load_base) {
+    uint16_t *p = (uint16_t *)((uint8_t *)g_mod_homura.load_base + 0x1b77beu);
+    if (p[0] == 0x6e22u && p[1] == 0x1f90u && p[2] == 0x2802u && p[3] == 0xd80fu) {
+      p[2] = 0x2801u; /* cmp r0, #1 */
+      debugPrintf("[ui] patched Homura GamepadControls::UpdateStates shovel state guard\n");
+    }
+  }
+
   so_finalize(&g_mod_native);
   so_finalize(&g_mod_homura);
   so_flush_caches(&g_mod_native);
