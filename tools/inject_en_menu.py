@@ -54,7 +54,9 @@ EN_FONT_STEMS = {
     "dwarventodcraft18yellow",
     "dwarventodcraft24",
     "houseofterror16",
+    "houseofterror16outline",
     "houseofterror20",
+    "houseofterror20outline",
 }
 
 
