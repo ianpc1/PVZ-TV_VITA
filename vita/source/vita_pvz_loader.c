@@ -1301,6 +1301,10 @@ typedef void  (*draw_dig_ind_fn)(void *self, void *g, uint32_t x_bits,
                                  uint32_t y_bits, uint32_t pct_bits);
 typedef void  (*gfx_set_color_fn)(void *g, const int *rgba);
 typedef void  (*gfx_set_colorize_fn)(void *g, int on);
+typedef int   (*seedchooser_keydown_fn)(void *self, int keycode);
+typedef void  (*seedchooser_gbd_fn)(void *self, int btn, int player, unsigned flags);
+typedef int   (*seedchooser_cursor_fn)(void *self, int player);
+typedef int   (*seedchooser_has_pkt_fn)(void *self, int seed_type, int is_zombie);
 
 static lawnapp_process_msg_fn g_orig_lawnapp_process_msg;
 static gamepad_get_idx_fn     g_gamepad_get_idx;
@@ -1310,6 +1314,10 @@ static gamepad_update_fn      g_orig_gamepad_update;
 static draw_dig_ind_fn        g_orig_draw_dig_ind;
 static gfx_set_color_fn       g_gfx_set_color;
 static gfx_set_colorize_fn    g_gfx_set_colorize;
+static seedchooser_keydown_fn g_orig_seedchooser_keydown;
+static seedchooser_gbd_fn     g_seedchooser_gbd;
+static seedchooser_cursor_fn  g_orig_should_display_cursor;
+static seedchooser_has_pkt_fn g_seedchooser_has_packet;
 
 /* Sexy::GamepadApp::ProcessMessage only compares (event->mDeviceId << 16) against
  * mGamepads[i]->mDeviceId, ignoring mSubId (+12), so Gamepad::CheckEvent never runs
@@ -1352,6 +1360,38 @@ static void hook_draw_dig_indicator(void *self, void *g, uint32_t x_bits,
     g_gfx_set_colorize(g, 0);
   }
   g_orig_draw_dig_ind(self, g, x_bits, y_bits, pct_bits);
+}
+
+/* Android DPAD_UP..RIGHT arrive as Sexy KEYCODE_LEFT..DOWN (37..40), which
+ * Gamepad::MapFromkeyCode() rejects (-1), so SeedChooserScreen::KeyDown drops
+ * them when HasGamepad() is true. Forward them as GAMEPAD_BUTTON_DPAD_*. */
+static int hook_seedchooser_keydown(void *self, int keycode) {
+  if (self && g_seedchooser_gbd && *(void **)((const char *)self + 0xdc) == NULL) {
+    int btn = -1;
+    if (keycode == 38)      btn = 16; /* KEYCODE_UP    -> GAMEPAD_BUTTON_DPAD_UP */
+    else if (keycode == 40) btn = 17; /* KEYCODE_DOWN  -> GAMEPAD_BUTTON_DPAD_DOWN */
+    else if (keycode == 37) btn = 18; /* KEYCODE_LEFT  -> GAMEPAD_BUTTON_DPAD_LEFT */
+    else if (keycode == 39) btn = 19; /* KEYCODE_RIGHT -> GAMEPAD_BUTTON_DPAD_RIGHT */
+    if (btn >= 0) {
+      g_seedchooser_gbd(self, btn, 0, 0);
+      return 1;
+    }
+  }
+  return g_orig_seedchooser_keydown(self, keycode);
+}
+
+/* Homura's SeedChooserScreen::Draw::DrawDraggingSeed omits HasPacket(), so hovering
+ * a locked plant slot draws the locked plant card as if unlocked. */
+static int hook_should_display_cursor(void *self, int player_idx) {
+  int show = g_orig_should_display_cursor(self, player_idx);
+  if (!show || !self || !g_seedchooser_has_packet)
+    return show;
+  if (*(const uint8_t *)((const char *)self + 0xee4)) /* mIsZombieChooser */
+    return show;
+  int seed = *(const int *)((const char *)self + (player_idx ? 0xedc : 0xed8));
+  if (seed >= 0 && !g_seedchooser_has_packet(self, seed, 0))
+    return 0;
+  return show;
 }
 
 static void install_gamepad_hooks(void) {
@@ -1412,6 +1452,46 @@ static void install_gamepad_hooks(void) {
           memcpy(code, patch, sizeof patch);
           debugPrintf("[ui] hooked GamepadControls::DrawDigIndicator (reset colorize)\n");
         }
+      }
+    }
+
+    uintptr_t sdc_rx = so_try_find_addr_rx(&g_mod_game, "_ZN17SeedChooserScreen19ShouldDisplayCursorEi");
+    g_seedchooser_has_packet = (seedchooser_has_pkt_fn)so_try_find_addr_rx(&g_mod_game, "_ZN17SeedChooserScreen9HasPacketEib");
+    if (sdc_rx && g_seedchooser_has_packet) {
+      uintptr_t sdc_va = sdc_rx & ~1u;
+      uint16_t *code = (uint16_t *)sdc_va;
+      /* ldr.w r3, [r0, #0xe90]; add.w r2, r1, #0x8c; ldr.w r3, [r3, r2, lsl #2] (12 bytes) */
+      if (code[0] == 0xf8d0 && code[1] == 0x3e90 && code[2] == 0xf101 &&
+          code[3] == 0x028c && code[4] == 0xf853 && code[5] == 0x3022) {
+        uint16_t *tramp = (uint16_t *)cs_mmap(32, 0, NULL);
+        if (tramp) {
+          memcpy(tramp, code, 12);
+          tramp[6] = 0xf8df; tramp[7] = 0xf000; /* ldr.w pc, [pc, #0] */
+          *(uint32_t *)(tramp + 8) = (uint32_t)((sdc_va + 12) | 1u);
+          g_orig_should_display_cursor = (seedchooser_cursor_fn)((uintptr_t)tramp | 1u);
+          uint16_t patch[6];
+          patch[0] = 0xf8df; patch[1] = 0xf000; /* ldr.w pc, [pc, #0] */
+          *(uint32_t *)(patch + 2) = (uint32_t)((uintptr_t)&hook_should_display_cursor | 1u);
+          patch[4] = 0xbf00; patch[5] = 0xbf00; /* nop; nop */
+          memcpy(code, patch, sizeof patch);
+          debugPrintf("[ui] hooked SeedChooserScreen::ShouldDisplayCursor (hide locked preview)\n");
+        }
+      }
+    }
+  }
+
+  uintptr_t sc_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTV17SeedChooserScreen");
+  uintptr_t sc_kd  = so_try_find_addr_rx(&g_mod_game, "_ZN17SeedChooserScreen7KeyDownEN4Sexy7KeyCodeE");
+  g_seedchooser_gbd = (seedchooser_gbd_fn)so_try_find_addr_rx(
+      &g_mod_game, "_ZN17SeedChooserScreen14GameButtonDownEN4Sexy13GamepadButtonEij");
+  if (sc_ztv && sc_kd && g_seedchooser_gbd) {
+    uintptr_t *vt = (uintptr_t *)(sc_ztv + 8);
+    for (int i = 0; i < 160; i++) {
+      if (vt[i] == sc_kd) {
+        g_orig_seedchooser_keydown = (seedchooser_keydown_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_seedchooser_keydown;
+        debugPrintf("[input] hooked SeedChooserScreen::KeyDown at vtable[%d] (D-pad)\n", i);
+        break;
       }
     }
   }
