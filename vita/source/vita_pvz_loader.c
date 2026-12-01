@@ -396,7 +396,9 @@ static int is_menu_or_load_bg(const void *img) {
   if (!fp || ((const int *)fp)[-3] <= 0)
     return 0;
   return has_substr_ci(fp, "titlescreen") || has_substr_ci(fp, "mainmenu3") ||
-         has_substr_ci(fp, "awardscreen");
+         has_substr_ci(fp, "awardscreen") || has_substr_ci(fp, "background1") ||
+         has_substr_ci(fp, "background2") || has_substr_ci(fp, "sod1row") ||
+         has_substr_ci(fp, "sod3row");
 }
 
 static int hook_es11_create_ird(void *render_dev, void *img) {
