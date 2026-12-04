@@ -25,3 +25,6 @@ Press <X> to use the mallet!
 [SHOP_BUYSUNMONEY_SUCCEEDMSG]
 Now there is extra sun at the start of every game!
 
+[LETS_ROCK_BUTTON]
+Let's Rock!
+

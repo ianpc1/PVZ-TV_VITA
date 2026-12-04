@@ -53,6 +53,8 @@ extern so_module g_mod_game;
 typedef void (*fn_set_focus)(void *wm, void *widget);
 typedef void *(*fn_find_widget)(void *container, int id);
 typedef void (*fn_inject_key)(void *driver, int key, int flags);
+typedef void (*fn_btn_resize)(void *btn, int x, int y, int w, int h);
+typedef void (*fn_btn_set_font)(void *btn, void *font);
 
 #define APP_WIDGET_MANAGER 0x294
 #define APP_DRIVER 0x2ec /* SexyAppBase::mAppDriver, the AndroidAppDriver */
@@ -62,6 +64,18 @@ typedef void (*fn_inject_key)(void *driver, int key, int flags);
 
 #define APP_BOARD 0x8a0
 #define APP_GAME_SELECTOR 0x8a8
+#define APP_SEED_CHOOSER 0x8c4
+#define APP_ZOMBIE_CHOOSER 0x8c8
+#define SC_START_BUTTON 0xf00
+#define BTN_FONT 0x2b0
+#define BTN_IMAGE 0x2b4
+#define BTN_OVER_IMAGE 0x2b8
+#define BTN_DOWN_IMAGE 0x2bc
+#define BTN_DISABLED_IMAGE 0x2c0
+#define BTN_TEXT_OFFSET_Y 0x368
+#define BTN_DRAW_STONE 0x360
+#define IMG_W 0x24
+#define IMG_H 0x28
 #define W_X 0x34
 #define W_Y 0x38
 #define W_W 0x3c
@@ -220,10 +234,52 @@ static void text_field_focus(void *app, void *wm, fn_inject_key inject_key) {
     inject_key(AT(app, APP_DRIVER), 0x0d /* KEYCODE_RETURN */, 0);
 }
 
+/* Style SeedChooserScreen's "Let's Rock!" start button with the game's
+ * wooden/glowing seed-chooser button art instead of the generic stone button. */
+static void style_seed_start_button(void *app, void **img_btn, void **img_disabled,
+                                    void **font_btn, fn_btn_set_font btn_set_font,
+                                    fn_btn_resize btn_resize) {
+  if (!img_btn || !*img_btn || !btn_resize)
+    return;
+  void *img_glow = *img_btn;
+  void *img_dis = (img_disabled && *img_disabled) ? *img_disabled : img_glow;
+  void *font = (font_btn && *font_btn) ? *font_btn : NULL;
+  int img_w = INT(img_glow, IMG_W), img_h = INT(img_glow, IMG_H);
+  if (img_w <= 0 || img_h <= 0)
+    return;
+  void *choosers[2] = {AT(app, APP_SEED_CHOOSER), AT(app, APP_ZOMBIE_CHOOSER)};
+  for (int i = 0; i < 2; i++) {
+    void *sc = choosers[i];
+    if (!sc)
+      continue;
+    void *btn = AT(sc, SC_START_BUTTON);
+    if (!btn)
+      continue;
+    if (BYTE(btn, BTN_DRAW_STONE) == 0 && AT(btn, BTN_IMAGE) == img_glow)
+      continue;
+    BYTE(btn, BTN_DRAW_STONE) = 0;
+    /* SetFont duplicates the font; assigning mFont directly would make ~ButtonWidget
+     * free the global FONT_DWARVENTODCRAFT18 when SeedChooserScreen closes. */
+    if (font && btn_set_font)
+      btn_set_font(btn, font);
+    AT(btn, BTN_IMAGE) = img_glow;
+    AT(btn, BTN_OVER_IMAGE) = img_glow;
+    AT(btn, BTN_DOWN_IMAGE) = img_glow;
+    AT(btn, BTN_DISABLED_IMAGE) = img_dis;
+    INT(btn, BTN_TEXT_OFFSET_Y) = -4;
+    int new_x = INT(btn, W_X) + (INT(btn, W_W) - img_w) / 2;
+    int new_y = INT(btn, W_Y) + (INT(btn, W_H) - img_h) / 2;
+    btn_resize(btn, new_x, new_y, img_w, img_h);
+  }
+}
+
 void pvz_ui_frame(void) {
   static void **lawn_app;
+  static void **img_seed_btn, **img_seed_btn_dis, **font_seed_btn;
   static fn_set_focus set_focus;
   static fn_inject_key inject_key;
+  static fn_btn_resize btn_resize;
+  static fn_btn_set_font btn_set_font;
   static int looked;
   static void *help_seen, *covered;
   if (!looked) {
@@ -235,6 +291,13 @@ void pvz_ui_frame(void) {
                                                       "_ZN4Sexy15WidgetContainer10FindWidgetEi");
     inject_key = (fn_inject_key)so_try_find_addr_rx(&g_mod_game,
                                                     "_ZN4Sexy16AndroidAppDriver14InjectKeyEventEii");
+    btn_resize = (fn_btn_resize)so_try_find_addr_rx(&g_mod_game, "_ZN10GameButton6ResizeEiiii");
+    btn_set_font = (fn_btn_set_font)so_try_find_addr_rx(&g_mod_game,
+                                                        "_ZN4Sexy12ButtonWidget7SetFontEPNS_4FontE");
+    img_seed_btn = (void **)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy24IMAGE_SEEDCHOOSER_BUTTONE");
+    img_seed_btn_dis = (void **)so_try_find_addr_rx(&g_mod_game,
+                                                     "_ZN4Sexy33IMAGE_SEEDCHOOSER_BUTTON_DISABLEDE");
+    font_seed_btn = (void **)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy22FONT_DWARVENTODCRAFT18E");
     if (!inject_key)
       debugPrintf("[ui] AndroidAppDriver::InjectKeyEvent missing: the keyboard's OK does not submit\n");
     if (!lawn_app || !set_focus)
@@ -252,6 +315,7 @@ void pvz_ui_frame(void) {
     return;
   text_field_focus(app, wm, inject_key);
   zombatar_link(app);
+  style_seed_start_button(app, img_seed_btn, img_seed_btn_dis, font_seed_btn, btn_set_font, btn_resize);
   if (!help) {
     if (help_seen) {
       /* it closed: the screen it covered, if it is still up and unfocused */

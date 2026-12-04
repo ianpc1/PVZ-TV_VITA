@@ -46,6 +46,42 @@ Copia `ux0_data/pvztv/PvZ-TV-vita-opt.apk` a `ux0:data/pvztv/` e instala `build/
 - **SELECT:** barra de objetos especiales.
 - **Pantalla táctil:** soporte táctil directo.
 
+## Configuración (`ux0:data/pvztv/config.ini`)
+Se crea automáticamente en el primer arranque. Valores válidos por opción:
+
+| Sección | Opción | Valores (primero = defecto) | Qué hace |
+|---|---|---|---|
+| `[display]` | `fps_mode` | `unlocked`, `60`, `30` | `unlocked`: sin VSync (máximos FPS); `60`: VSync 60 Hz; `30`: 30 FPS bloqueados a velocidad normal |
+| `[game]` | `language` | `english`, `chinese` | Idioma de textos del juego |
+| `[game]` | `original_adventure_difficulty` | `true`, `false` | `true`: dificultad clásica de PvZ; `false`: usa `adventure_difficulty` |
+| `[game]` | `adventure_difficulty` | `tv_touch`, `transmension`, `toumai`, `custom` | Dificultad (`custom` lee `data/files/properties/levels.xml`) |
+| `[game]` | `xbox_pause_menu` | `true`, `false` | Menú de pausa estilo Xbox con más opciones |
+| `[game]` | `classic_shovel` | `true`, `false` | Permite desenterrar Calabazas con la pala |
+| `[game]` | `show_seed_cooldown` | `false`, `true` | Muestra el tiempo exacto de recarga en las semillas |
+| `[game]` | `manual_collect` | `false`, `true` | Desactiva la recogida automática de soles y monedas |
+| `[game]` | `advanced_pause` | `false`, `true` | Permite plantar y cavar estando en pausa |
+| `[game]` | `disable_item_bar` | `true`, `false` | Oculta la barra de objetos especiales de TV |
+| `[game]` | `xbox_music` | `false`, `true` | Usa música de Xbox en lugar de la de TV |
+| `[game]` | `dynamic_planting_preview` | `true`, `false` | Preview animada de la planta bajo el cursor |
+| `[game]` | `grey_imitater_plants` | `true`, `false` | Dibuja las plantas imitadas en gris |
+| `[game]` | `show_house_on_main_menu` | `true`, `false` | Muestra la Casa / Estadísticas en el menú principal |
+| `[game]` | `mobile_cob_cannon_target` | `true`, `false` | Mira de Mazorcañón estilo móvil |
+| `[game]` | `auto_center_cursor` | `false`, `true` | Centra el cursor en la casilla (para táctil) |
+| `[game]` | `seed_bank_on_top` | `true`, `false` | Mantiene la barra de semillas siempre encima |
+| `[game]` | `hide_grass_and_poles` | `false`, `true` | Oculta el césped y postes del primer plano |
+| `[game]` | `no_trash_can_zombies` | `false`, `true` | Quita los Zombis Basurero en Supervivencia |
+| `[game]` | `skip_logo` / `touch_logo` / `button_pictures` | `false`/`true` | Saltar logo PopCap, logo Touch e iconos de botones |
+| `[controls]` | `swap_a_b` | `false`, `true` | Intercambia aceptar/volver (`✕`/`○`) |
+| `[controls]` | `scheme` | `xbox`, `tv` | Esquema de controles del mando |
+| `[touch]` | `second_finger_on_lawn` | `true`, `false` | Soporte de segundo dedo en el césped |
+| `[cheats]` | `game_speed` | `off`, `1.2`, `1.5`, `2`, `2.5`, `3`, `5`, `10` | Multiplicador de velocidad de juego |
+| `[cheats]` | `show_plant_health` / `show_zombie_health` / `show_armor_health` | `false`, `true` | Muestra la vida (HP) en pantalla |
+| `[cheats]` | `unlimited_sun` / `place_anywhere` / `seeds_no_recharge` / `plants_reload_instantly` / `mushrooms_awake` / `clear_fog` / `transparent_vases` / `zombies_cannot_enter_house` / `no_lawn_mowers` | `false`, `true` | Trucos integrados de Homura |
+| `[debug]` | `debug_log` | `false`, `true` | Crea archivos `debug_*.log` en `ux0:data/pvztv/` |
+| `[debug]` | `log_java_calls` | `false`, `true` | Registra cada llamada JNI (lento) |
+| `[debug]` | `load_touch_mod` | `true`, `false` | `false`: arranca PvZ TV original sin `libHomura.so` |
+| `[debug]` | `mod_from_apk` | `false`, `true` | Carga `libHomura.so` directamente desde el APK |
+
 ## Créditos
 - **pvz_touch_nx:** wrapper original ARM32 Android para Nintendo Switch sobre el que se construye este port.
 - **Homura / PvZ TV Touch Team:** mod y soporte de mando ([PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV)).
@@ -53,6 +89,5 @@ Copia `ux0_data/pvztv/PvZ-TV-vita-opt.apk` a `ux0:data/pvztv/` e instala `build/
 - **TheOfficialFloW / Bythos:** `kubridge`, `fd_fix` y la base de carga de binarios Android en PS Vita.
 - **Equipo de VitaSDK:** toolchain, `libpng16` NEON y librerías del sistema.
 - **PopCap Games / Electronic Arts / Transmension:** creadores de *Plants vs. Zombies* y su versión Android TV.
-- **PVZTV-Vita:** port, optimizaciones y adaptación a PS Vita por `ianpc1`.
 
 > *Proyecto fan no oficial. No incluye archivos con derechos de autor del juego; necesitas tu propia copia del APK.*

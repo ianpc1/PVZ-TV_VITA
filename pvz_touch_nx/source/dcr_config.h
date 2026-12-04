@@ -28,6 +28,7 @@ enum {
 /* [game] adventure_difficulty: the APK's assets/levels/ file copied to the
  * user files dir as properties/levels.xml, as the mod's settings screen does. */
 enum { DCR_LEVELS_TV_TOUCH, DCR_LEVELS_TRANSMENSION, DCR_LEVELS_TOUMAI, DCR_LEVELS_CUSTOM };
+enum { DCR_FPS_UNLOCKED, DCR_FPS_60, DCR_FPS_30 };
 
 /* Cheats: Homura's Preferences.Changes(featNum, value, boolean), sent once at
  * start-up. */
@@ -55,6 +56,7 @@ typedef struct {
   int xbox_scheme;       /* [controls] scheme: xbox (LAWN_GAMEPAD_MODE) or tv */
   int mod_from_apk;      /* [debug] mod_from_apk: game.apk's libHomura, not the port's build */
   int res_w, res_h;      /* [display] resolution */
+  int fps_mode;          /* [display] fps_mode: DCR_FPS_UNLOCKED / DCR_FPS_60 / DCR_FPS_30 */
   int boost;             /* [performance] boost_cpu_when_loading */
   int gl_selftest;       /* [debug] gl_selftest */
   int debug_log;         /* [debug] debug_log: write debug_*.log to SD */

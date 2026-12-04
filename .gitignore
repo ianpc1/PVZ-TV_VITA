@@ -14,6 +14,7 @@ ux0_data/
 
 # Logs & OS junk
 *.log
+*.psp2dmp
 *:Zone.Identifier
 *.tmp
 __pycache__/

@@ -1,12 +1,14 @@
 /* vita/source/vita_gl.c -- EGL + OpenGL ES 1.x / 2.x backend over vitaGL (SOFTFP_ABI=1).
  * Implements gl_layer.h and all egl* entry points imported by libnative_code/libGameMain.
  */
+#include <psp2/display.h>
 #include <vitaGL.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "dcr_config.h"
 #include "gl_layer.h"
 #include "rt_window.h"
 #include "util.h"
@@ -50,7 +52,10 @@ static void ensure_vgl(void) {
   }
   vglUseExtraMem(GL_TRUE);
   vglInitExtended(0, g_win_w, g_win_h, 0x1000000, SCE_GXM_MULTISAMPLE_NONE);
-  debugPrintf("[gl] vitaGL initialized %dx%d\n", g_win_w, g_win_h);
+  int fm = dcr_config()->fps_mode;
+  vglWaitVblankStart(fm == DCR_FPS_60 ? GL_TRUE : GL_FALSE);
+  debugPrintf("[gl] vitaGL initialized %dx%d (fps_mode=%s)\n", g_win_w, g_win_h,
+              fm == DCR_FPS_30 ? "30" : (fm == DCR_FPS_60 ? "60" : "unlocked"));
 }
 
 /* ---- b_egl* shims (imports.c binds egl* to b_egl*, avoiding collision with vitaGL's egl.o) ---- */
@@ -138,7 +143,8 @@ EGLBoolean b_eglQuerySurface(EGLDisplay dpy, EGLSurface surface, EGLint attribut
 }
 EGLBoolean b_eglSwapInterval(EGLDisplay dpy, EGLint interval) {
   (void)dpy;
-  vglWaitVblankStart(interval > 0 ? GL_TRUE : GL_FALSE);
+  int fm = dcr_config()->fps_mode;
+  vglWaitVblankStart((fm == DCR_FPS_60 && interval > 0) ? GL_TRUE : GL_FALSE);
   return V_EGL_TRUE;
 }
 extern volatile int g_vita_ime_active;
@@ -148,6 +154,8 @@ EGLBoolean b_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
   if (dcr_present_hook)
     dcr_present_hook();
   port_gl_before_swap();
+  if (dcr_config()->fps_mode == DCR_FPS_30)
+    sceDisplayWaitVblankStartMulti(2);
   vglSwapBuffers(g_vita_ime_active ? GL_TRUE : GL_FALSE);
   g_frames++;
   port_gl_after_swap(g_frames);

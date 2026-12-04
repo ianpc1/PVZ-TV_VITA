@@ -46,6 +46,42 @@ Copy `ux0_data/pvztv/PvZ-TV-vita-opt.apk` to `ux0:data/pvztv/` and install `buil
 - **SELECT:** special item bar.
 - **Touchscreen:** direct touch input.
 
+## Configuration (`ux0:data/pvztv/config.ini`)
+Generated automatically on first launch. Edit any key with the values below:
+
+| Section | Key | Values (default first) | Effect |
+|---|---|---|---|
+| `[display]` | `fps_mode` | `unlocked`, `60`, `30` | `unlocked`: VSync off (max FPS); `60`: 60 Hz VSync; `30`: locked 30 FPS at normal speed |
+| `[game]` | `language` | `english`, `chinese` | Game text language |
+| `[game]` | `original_adventure_difficulty` | `true`, `false` | `true`: standard PvZ difficulty; `false`: uses `adventure_difficulty` |
+| `[game]` | `adventure_difficulty` | `tv_touch`, `transmension`, `toumai`, `custom` | Difficulty preset (`custom` reads `data/files/properties/levels.xml`) |
+| `[game]` | `xbox_pause_menu` | `true`, `false` | Xbox-style pause menu with extra options |
+| `[game]` | `classic_shovel` | `true`, `false` | Shovel can dig up Pumpkins on their own |
+| `[game]` | `show_seed_cooldown` | `false`, `true` | Show exact recharge timer on seed packets |
+| `[game]` | `manual_collect` | `false`, `true` | Disable auto-collect of sun and coins |
+| `[game]` | `advanced_pause` | `false`, `true` | Allow planting/digging while paused |
+| `[game]` | `disable_item_bar` | `true`, `false` | Hide the TV special item bar |
+| `[game]` | `xbox_music` | `false`, `true` | Use Xbox BGM instead of TV BGM |
+| `[game]` | `dynamic_planting_preview` | `true`, `false` | Animated plant preview on hovered tile |
+| `[game]` | `grey_imitater_plants` | `true`, `false` | Draw Imitater plants in grey |
+| `[game]` | `show_house_on_main_menu` | `true`, `false` | Show the House / Leaderboards button |
+| `[game]` | `mobile_cob_cannon_target` | `true`, `false` | Mobile-style Cob Cannon crosshair |
+| `[game]` | `auto_center_cursor` | `false`, `true` | Snap cursor to tile center (for touch) |
+| `[game]` | `seed_bank_on_top` | `true`, `false` | Keep seed bank drawn above everything |
+| `[game]` | `hide_grass_and_poles` | `false`, `true` | Hide foreground grass and power poles |
+| `[game]` | `no_trash_can_zombies` | `false`, `true` | Remove Trash Can Zombies in Survival |
+| `[game]` | `skip_logo` / `touch_logo` / `button_pictures` | `false`/`true` | Skip PopCap intro, custom logo, button icons |
+| `[controls]` | `swap_a_b` | `false`, `true` | Swap confirm/back buttons (`✕`/`○`) |
+| `[controls]` | `scheme` | `xbox`, `tv` | Gamepad control scheme |
+| `[touch]` | `second_finger_on_lawn` | `true`, `false` | Two-finger touch support |
+| `[cheats]` | `game_speed` | `off`, `1.2`, `1.5`, `2`, `2.5`, `3`, `5`, `10` | Game speed multiplier |
+| `[cheats]` | `show_plant_health` / `show_zombie_health` / `show_armor_health` | `false`, `true` | Show live HP numbers |
+| `[cheats]` | `unlimited_sun` / `place_anywhere` / `seeds_no_recharge` / `plants_reload_instantly` / `mushrooms_awake` / `clear_fog` / `transparent_vases` / `zombies_cannot_enter_house` / `no_lawn_mowers` | `false`, `true` | Homura cheat toggles |
+| `[debug]` | `debug_log` | `false`, `true` | Write `debug_*.log` to `ux0:data/pvztv/` |
+| `[debug]` | `log_java_calls` | `false`, `true` | Log every JNI call (slow) |
+| `[debug]` | `load_touch_mod` | `true`, `false` | `false`: launch vanilla PvZ TV without `libHomura.so` |
+| `[debug]` | `mod_from_apk` | `false`, `true` | Load `libHomura.so` straight from the APK |
+
 ## Credits
 - **pvz_touch_nx:** original ARM32 Android wrapper for Nintendo Switch that this port builds upon.
 - **Homura / PvZ TV Touch Team:** mod and gamepad enhancements ([PlantsVsZombies-AndroidTV](https://github.com/ZombieYetis/PlantsVsZombies-AndroidTV)).
@@ -53,6 +89,5 @@ Copy `ux0_data/pvztv/PvZ-TV-vita-opt.apk` to `ux0:data/pvztv/` and install `buil
 - **TheOfficialFloW / Bythos:** `kubridge`, `fd_fix`, and PS Vita Android loader groundwork.
 - **VitaSDK Team:** toolchain, NEON `libpng16`, and system libraries.
 - **PopCap Games / Electronic Arts / Transmension:** original *Plants vs. Zombies* and Android TV edition.
-- **PVZTV-Vita:** PS Vita port, optimizations, and native Vita integration by `ianpc1`.
 
 > *Unofficial fan project. No copyrighted game files are included in this repository; you must provide your own APK.*

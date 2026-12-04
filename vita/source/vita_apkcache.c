@@ -1,5 +1,5 @@
-/* vita/source/vita_apkcache.c -- Fast O(1) direct-mapped 4 MB block cache for the APK on PS Vita.
- * Keeps one persistent SceUID handle open and caches 64 x 64 KB blocks (4 MB total RAM)
+/* vita/source/vita_apkcache.c -- Fast O(1) direct-mapped 8 MB block cache for the APK on PS Vita.
+ * Keeps one persistent SceUID handle open and caches 128 x 64 KB blocks (8 MB total RAM)
  * with O(1) index lookup so loading is fast while preserving maximum heap RAM for PvZ.
  */
 #include <psp2/io/fcntl.h>

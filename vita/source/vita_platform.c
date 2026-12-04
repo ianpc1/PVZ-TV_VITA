@@ -92,8 +92,10 @@ void log_flush_ring(void) {
 
 size_t log_ring_tail(char *dst, size_t cap) {
   if (!dst || !cap) return 0;
+  mutexLock(&g_log_lock);
   size_t n = g_ring_pos < cap - 1 ? g_ring_pos : cap - 1;
   memcpy(dst, g_ring + (g_ring_pos - n), n);
+  mutexUnlock(&g_log_lock);
   dst[n] = 0;
   return n;
 }

@@ -398,7 +398,8 @@ static int is_menu_or_load_bg(const void *img) {
   return has_substr_ci(fp, "titlescreen") || has_substr_ci(fp, "mainmenu3") ||
          has_substr_ci(fp, "awardscreen") || has_substr_ci(fp, "background1") ||
          has_substr_ci(fp, "background2") || has_substr_ci(fp, "sod1row") ||
-         has_substr_ci(fp, "sod3row");
+         has_substr_ci(fp, "sod3row") || has_substr_ci(fp, "almanac_indexback") ||
+         has_substr_ci(fp, "almanac_plantback") || has_substr_ci(fp, "almanac_zombieback");
 }
 
 static int hook_es11_create_ird(void *render_dev, void *img) {
@@ -1307,6 +1308,12 @@ typedef int   (*seedchooser_keydown_fn)(void *self, int keycode);
 typedef void  (*seedchooser_gbd_fn)(void *self, int btn, int player, unsigned flags);
 typedef int   (*seedchooser_cursor_fn)(void *self, int player);
 typedef int   (*seedchooser_has_pkt_fn)(void *self, int seed_type, int is_zombie);
+typedef void  (*plant_die_fn)(void *plant);
+typedef void  (*seedchooser_draw_fn)(void *self, void *g);
+typedef void  (*gfx_translate_fn)(void *g, int x, int y);
+typedef void  (*gamebutton_draw_fn)(void *btn, void *g);
+typedef int   (*seedchooser_nextdir_fn)(void *self, int seed, int dir);
+typedef void  (*seedchooser_onstart_fn)(void *self);
 
 static lawnapp_process_msg_fn g_orig_lawnapp_process_msg;
 static gamepad_get_idx_fn     g_gamepad_get_idx;
@@ -1320,6 +1327,106 @@ static seedchooser_keydown_fn g_orig_seedchooser_keydown;
 static seedchooser_gbd_fn     g_seedchooser_gbd;
 static seedchooser_cursor_fn  g_orig_should_display_cursor;
 static seedchooser_has_pkt_fn g_seedchooser_has_packet;
+static plant_die_fn           g_orig_plant_die;
+static seedchooser_draw_fn    g_orig_seedchooser_draw;
+static gfx_translate_fn       g_gfx_translate;
+static gamebutton_draw_fn     g_gamebutton_draw;
+static seedchooser_gbd_fn     g_orig_seedchooser_gbd;
+static seedchooser_nextdir_fn g_seedchooser_nextdir;
+static seedchooser_onstart_fn g_seedchooser_onstart;
+static void                  *g_sc_start_self;
+static int                    g_sc_start_focused;
+
+static int sc_start_ready(void *self) {
+  void *btn = *(void *const *)((const char *)self + 0xf00);
+  return btn && *(const uint8_t *)((const char *)btn + 0x74) &&
+         !*(const uint8_t *)((const char *)btn + 0x76) && /* !mDisabled */
+         !*(const uint8_t *)((const char *)btn + 0x305);
+}
+
+/* Suppress Homura's flashing "[HELP_TEXT_2_START]" ("START START GAME") prompt
+ * in gamepad mode and draw the styled mStartButton ("Let's Rock / Start") instead. */
+static void hook_seedchooser_draw(void *self, void *g) {
+  if (!self || !g) {
+    g_orig_seedchooser_draw(self, g);
+    return;
+  }
+  if (g_sc_start_self != self) {
+    g_sc_start_self = self;
+    g_sc_start_focused = 0;
+  }
+  uint8_t *show_help = (uint8_t *)((char *)self + 0x104);
+  uint8_t saved_help = *show_help;
+  *show_help = 0;
+  g_orig_seedchooser_draw(self, g);
+  *show_help = saved_help;
+
+  void *btn = *(void *const *)((const char *)self + 0xf00);
+  if (btn && g_gfx_translate && g_gamebutton_draw &&
+      *(const uint8_t *)((const char *)btn + 0x74) &&   /* mVisible */
+      !*(const uint8_t *)((const char *)btn + 0x305)) { /* !mBtnNoDraw */
+    int ready = sc_start_ready(self);
+    if (g_sc_start_focused && !ready)
+      g_sc_start_focused = 0;
+    /* Keep both COLOR_LABEL and COLOR_LABEL_HILITE visible when enabled, since
+     * EnableStartButton(true) sets +0x79 (making GameButton::Draw use mColors[1]). */
+    if (ready) {
+      int *cols = *(int **)((char *)btn + 0x7c);
+      int *cols_end = *(int **)((char *)btn + 0x80);
+      if (cols && cols_end >= cols + 8) {
+        int r = 255, gr = 255, b = g_sc_start_focused ? 80 : 255, a = 255;
+        cols[0] = r; cols[1] = gr; cols[2] = b; cols[3] = a;
+        cols[4] = r; cols[5] = gr; cols[6] = b; cols[7] = a;
+      }
+    }
+    *(double *)((char *)btn + 0x310) = g_sc_start_focused ? 1.0 : 0.0; /* mOverAlpha */
+    int bx = *(const int *)((const char *)btn + 0x34);
+    int by = *(const int *)((const char *)btn + 0x38) - (g_sc_start_focused ? 2 : 0);
+    g_gfx_translate(g, bx, by);
+    g_gamebutton_draw(btn, g);
+    g_gfx_translate(g, -bx, -by);
+  }
+}
+
+static void hook_seedchooser_gbd(void *self, int btn, int player, unsigned flags) {
+  if (self && player == 0 && g_seedchooser_nextdir && g_seedchooser_onstart) {
+    if (g_sc_start_focused) {
+      if (btn == 0 || btn == 16) { /* UP / DPAD_UP: back to bottom seed row */
+        g_sc_start_focused = 0;
+        return;
+      }
+      if (btn == 6 && sc_start_ready(self)) { /* A (Cross): press Start */
+        g_sc_start_focused = 0;
+        g_seedchooser_onstart(self);
+        return;
+      }
+      if (btn == 2 || btn == 3 || btn == 18 || btn == 19) /* LEFT/RIGHT */
+        return;
+    } else if ((btn == 1 || btn == 17) && sc_start_ready(self)) { /* DOWN / DPAD_DOWN */
+      int idx = *(const int *)((const char *)self + 0xed8); /* mSeedIndex1 */
+      if (g_seedchooser_nextdir(self, idx, 1 /* SEED_DIR_DOWN */) == idx) {
+        g_sc_start_focused = 1;
+        return;
+      }
+    }
+  }
+  g_orig_seedchooser_gbd(self, btn, player, flags);
+}
+
+/* Homura's GameStats::ChangeMiscStat returns mMiscStats[i] + delta without
+ * storing it back, so Plant::Die_Origin never increments PLANTS_KILLED. */
+static void hook_plant_die(void *plant) {
+  int was_dead = plant ? *(const uint8_t *)((const char *)plant + 337) : 1;
+  g_orig_plant_die(plant);
+  if (!was_dead && plant && *(const uint8_t *)((const char *)plant + 337)) {
+    void *app = *(void *const *)((const char *)plant + 0x10);
+    if (app) {
+      void *pinfo = *(void *const *)((const char *)app + 0x92c);
+      if (pinfo)
+        (*(int *)((char *)pinfo + 0x780))++;
+    }
+  }
+}
 
 /* Sexy::GamepadApp::ProcessMessage only compares (event->mDeviceId << 16) against
  * mGamepads[i]->mDeviceId, ignoring mSubId (+12), so Gamepad::CheckEvent never runs
@@ -1385,6 +1492,8 @@ static int hook_seedchooser_keydown(void *self, int keycode) {
 /* Homura's SeedChooserScreen::Draw::DrawDraggingSeed omits HasPacket(), so hovering
  * a locked plant slot draws the locked plant card as if unlocked. */
 static int hook_should_display_cursor(void *self, int player_idx) {
+  if (player_idx == 0 && self == g_sc_start_self && g_sc_start_focused)
+    return 0;
   int show = g_orig_should_display_cursor(self, player_idx);
   if (!show || !self || !g_seedchooser_has_packet)
     return show;
@@ -1484,17 +1593,54 @@ static void install_gamepad_hooks(void) {
 
   uintptr_t sc_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTV17SeedChooserScreen");
   uintptr_t sc_kd  = so_try_find_addr_rx(&g_mod_game, "_ZN17SeedChooserScreen7KeyDownEN4Sexy7KeyCodeE");
-  g_seedchooser_gbd = (seedchooser_gbd_fn)so_try_find_addr_rx(
+  uintptr_t sc_drw = so_try_find_addr_rx(&g_mod_game, "_ZN17SeedChooserScreen4DrawEPN4Sexy8GraphicsE");
+  uintptr_t sc_gbd = so_try_find_addr_rx(
       &g_mod_game, "_ZN17SeedChooserScreen14GameButtonDownEN4Sexy13GamepadButtonEij");
-  if (sc_ztv && sc_kd && g_seedchooser_gbd) {
+  g_seedchooser_gbd = (seedchooser_gbd_fn)sc_gbd;
+  g_gfx_translate = (gfx_translate_fn)so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy8Graphics9TranslateEii");
+  g_gamebutton_draw = (gamebutton_draw_fn)so_try_find_addr_rx(&g_mod_game, "_ZN10GameButton4DrawEPN4Sexy8GraphicsE");
+  g_seedchooser_nextdir = (seedchooser_nextdir_fn)so_try_find_addr_rx(
+      &g_mod_game, "_ZN17SeedChooserScreen16GetNextSeedInDirEiNS_7SeedDirE");
+  g_seedchooser_onstart = (seedchooser_onstart_fn)so_try_find_addr_rx(
+      &g_mod_game, "_ZN17SeedChooserScreen13OnStartButtonEv");
+  if (sc_ztv) {
     uintptr_t *vt = (uintptr_t *)(sc_ztv + 8);
     for (int i = 0; i < 160; i++) {
-      if (vt[i] == sc_kd) {
+      if (sc_kd && g_seedchooser_gbd && vt[i] == sc_kd) {
         g_orig_seedchooser_keydown = (seedchooser_keydown_fn)vt[i];
         vt[i] = (uintptr_t)&hook_seedchooser_keydown;
         debugPrintf("[input] hooked SeedChooserScreen::KeyDown at vtable[%d] (D-pad)\n", i);
-        break;
+      } else if (sc_drw && g_gfx_translate && g_gamebutton_draw && vt[i] == sc_drw) {
+        g_orig_seedchooser_draw = (seedchooser_draw_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_seedchooser_draw;
+        debugPrintf("[ui] hooked SeedChooserScreen::Draw at vtable[%d] (start button)\n", i);
+      } else if (sc_gbd && g_seedchooser_nextdir && g_seedchooser_onstart && vt[i] == sc_gbd) {
+        g_orig_seedchooser_gbd = (seedchooser_gbd_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_seedchooser_gbd;
+        g_seedchooser_gbd = &hook_seedchooser_gbd;
+        debugPrintf("[input] hooked SeedChooserScreen::GameButtonDown at vtable[%d] (start focus)\n", i);
       }
+    }
+  }
+
+  uintptr_t pd_rx = so_try_find_addr_rx(&g_mod_game, "_ZN5Plant3DieEv");
+  if (pd_rx) {
+    uint32_t *target_slot = NULL;
+    if (pd_rx & 1u) {
+      uint16_t *code = (uint16_t *)(pd_rx & ~1u);
+      if (code[0] == 0xf8df && code[1] == 0xf000)
+        target_slot = (uint32_t *)(code + 2);
+      else if (code[0] == 0x46c0 && code[1] == 0xf8df && code[2] == 0xf000)
+        target_slot = (uint32_t *)(code + 3);
+    } else {
+      uint32_t *code = (uint32_t *)pd_rx;
+      if (code[0] == 0xe51ff004u)
+        target_slot = &code[1];
+    }
+    if (target_slot) {
+      g_orig_plant_die = (plant_die_fn)(uintptr_t)(*target_slot);
+      *target_slot = (uint32_t)(uintptr_t)&hook_plant_die;
+      debugPrintf("[ui] hooked Plant::Die (fix GameStats::PLANTS_KILLED)\n");
     }
   }
 }
