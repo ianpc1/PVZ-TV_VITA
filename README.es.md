@@ -8,7 +8,7 @@ Port de **Plants vs. Zombies TV Touch (v1.1.5 + Homura)** para **PlayStation Vit
 - **60 FPS bloqueados** a resolución nativa de PS Vita (`960×544`), sin OOMs.
 - **Controles nativos de PS Vita:** D-pad casilla por casilla + stick analógico + pantalla táctil + preview semitransparente de plantas al plantar.
 - **Interfaz PS Vita:** burbuja `icon0.png`, LiveArea (`bg.png`, `startup.png`, `pic0.png`), logo *Plants vs. Zombies Touch* con PS Vita, iconos de botones PlayStation (`✕ ○ △ □ L1 R1 START SELECT`), teclado nativo (`SceImeDialog`) y suspensión/reanudación limpia.
-- **Carga acelerada (~34 s en 2.º arranque):** caché secuencial `texcache.bin`, decodificador PNG con ARM NEON (`libpng16`), caché negativo de rutas inexistentes y SFX PCM `.wav`.
+- **Carga acelerada (~16 s en pantalla de Loading / ~22 s de carga de recursos en 2.º arranque; ~77 s en 1.º arranque):** caché secuencial `texcache.bin` comprimido con LZ4 (~91 MB), decodificador PNG con ARM NEON (`libpng16`), caché negativo de rutas inexistentes y SFX PCM `.wav`.
 
 ## Requisitos
 - `kubridge.skprx` y `fd_fix.skprx` (o `rePatch` compatible).
@@ -77,7 +77,7 @@ Se crea automáticamente en el primer arranque. Valores válidos por opción:
 | `[cheats]` | `game_speed` | `off`, `1.2`, `1.5`, `2`, `2.5`, `3`, `5`, `10` | Multiplicador de velocidad de juego |
 | `[cheats]` | `show_plant_health` / `show_zombie_health` / `show_armor_health` | `false`, `true` | Muestra la vida (HP) en pantalla |
 | `[cheats]` | `unlimited_sun` / `place_anywhere` / `seeds_no_recharge` / `plants_reload_instantly` / `mushrooms_awake` / `clear_fog` / `transparent_vases` / `zombies_cannot_enter_house` / `no_lawn_mowers` | `false`, `true` | Trucos integrados de Homura |
-| `[debug]` | `debug_log` | `false`, `true` | Crea archivos `debug_*.log` en `ux0:data/pvztv/` |
+| `[debug]` | `debug_log` | `0`, `1`, `2`, `3` | `0`: desactivado; `1`: básico (resumen cada 5 s de FPS + RAM + tiempo de carga); `2`: perfilador profundo de FPS y tirones (`>= 33 ms`); `3`: log completo (carga, I/O, texcache, FPS, OOM) |
 | `[debug]` | `log_java_calls` | `false`, `true` | Registra cada llamada JNI (lento) |
 | `[debug]` | `load_touch_mod` | `true`, `false` | `false`: arranca PvZ TV original sin `libHomura.so` |
 | `[debug]` | `mod_from_apk` | `false`, `true` | Carga `libHomura.so` directamente desde el APK |

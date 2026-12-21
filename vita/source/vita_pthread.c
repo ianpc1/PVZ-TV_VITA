@@ -107,7 +107,8 @@ void b_pause_lock(void) {}
 void b_pause_unlock(void) {}
 void dcr_pthread_selftest(void) {}
 
-/* ---- Thread creation (native Vita kernel threads, 512 KB stack) ---- */
+/* ---- Thread creation (native Vita kernel threads, 320 KB stack) ---- */
+#define PVZ_THR_STACK_SIZE (320 * 1024)
 typedef struct {
   BThread *bt;
   void *(*start)(void *);
@@ -150,7 +151,7 @@ int b_pthread_create_on(b_pthread_t *out, const b_pthread_attr_t *attr, void *(*
    * (Core 0: render/UI, Core 1: LoadingThread, Core 2: audio/net) instead of
    * round-robin single-core pinning that collided LoadingThread with render on Core 0. */
   SceUID uid = sceKernelCreateThread("pvz_thr", vita_thread_trampoline, 0x10000100,
-                                     128 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_ALL, NULL);
+                                     PVZ_THR_STACK_SIZE, 0, SCE_KERNEL_CPU_MASK_USER_ALL, NULL);
   if (uid < 0) {
     free(w);
     return B_EAGAIN;
@@ -209,7 +210,7 @@ int b_pthread_attr_init(b_pthread_attr_t *a) { if (a) memset(a, 0, sizeof *a); r
 int b_pthread_attr_destroy(b_pthread_attr_t *a) { (void)a; return 0; }
 int b_pthread_attr_setdetachstate(b_pthread_attr_t *a, int s) { (void)a; (void)s; return 0; }
 int b_pthread_attr_setstacksize(b_pthread_attr_t *a, size_t sz) { (void)a; (void)sz; return 0; }
-int b_pthread_attr_getstacksize(const b_pthread_attr_t *a, size_t *sz) { (void)a; if (sz) *sz = 512*1024; return 0; }
+int b_pthread_attr_getstacksize(const b_pthread_attr_t *a, size_t *sz) { (void)a; if (sz) *sz = PVZ_THR_STACK_SIZE; return 0; }
 int b_pthread_attr_setschedpolicy(b_pthread_attr_t *a, int p) { (void)a; (void)p; return 0; }
 int b_pthread_attr_getschedpolicy(const b_pthread_attr_t *a, int *p) { (void)a; if (p) *p = 0; return 0; }
 int b_pthread_attr_setschedparam(b_pthread_attr_t *a, const void *p) { (void)a; (void)p; return 0; }
@@ -218,7 +219,7 @@ int b_sched_get_priority_max(int policy) { (void)policy; return 99; }
 int b_sched_get_priority_min(int policy) { (void)policy; return 1; }
 int b_pthread_getattr_np(b_pthread_t t, b_pthread_attr_t *a) { (void)t; return b_pthread_attr_init(a); }
 int b_pthread_attr_getstack(const b_pthread_attr_t *a, void **addr, size_t *sz) {
-  (void)a; if (addr) *addr = NULL; if (sz) *sz = 512*1024; return 0;
+  (void)a; if (addr) *addr = NULL; if (sz) *sz = PVZ_THR_STACK_SIZE; return 0;
 }
 
 /* ---- Mutex (SceKernelLwMutexWork) ---- */
@@ -237,6 +238,10 @@ static VitaBMutex *get_mutex(b_pthread_mutex_t *m) {
     return (VitaBMutex *)v;
   }
   VitaBMutex *bm = calloc(1, sizeof *bm);
+  if (!bm) {
+    mutexUnlock(&g_init_lock);
+    return NULL;
+  }
   bm->magic = BMUTEX_MAGIC;
   /* Bionic PTHREAD_RECURSIVE_MUTEX_INITIALIZER = 0x4000 */
   unsigned attr = (v == 0x4000u) ? SCE_KERNEL_MUTEX_ATTR_RECURSIVE : 0;
@@ -253,6 +258,7 @@ int b_pthread_mutexattr_settype(b_pthread_mutexattr_t *a, int t) { if (a) *a = t
 int b_pthread_mutex_init(b_pthread_mutex_t *m, const b_pthread_mutexattr_t *a) {
   if (!m) return B_EINVAL;
   VitaBMutex *bm = calloc(1, sizeof *bm);
+  if (!bm) return B_ENOMEM;
   bm->magic = BMUTEX_MAGIC;
   unsigned attr = (a && *a == 1 /* Bionic PTHREAD_MUTEX_RECURSIVE */)
                       ? SCE_KERNEL_MUTEX_ATTR_RECURSIVE : 0;

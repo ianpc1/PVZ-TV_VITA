@@ -107,6 +107,7 @@ add_executable(${CMAKE_PROJECT_NAME}
 # hardfp_bridge.c and vita_png_neon.c MUST be compiled with -mfloat-abi=hard to call VitaSDK libm/libc/libpng/mathneon
 set_source_files_properties(vita/source/hardfp_bridge.c vita/source/vita_png_neon.c PROPERTIES COMPILE_FLAGS "-mfloat-abi=hard")
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
+  "-Wl,-z,max-page-size=0x10000"
   "-Wl,--wrap=sincosf_c"
   "-Wl,--wrap=_svfprintf_r"
   "-Wl,--wrap=_vfprintf_r"

@@ -3,6 +3,7 @@
  * watchdog, exc_handler, code_flush, selfproc, rt_boot, host_compat.
  */
 #include <kubridge.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -35,6 +36,7 @@ static Mutex g_log_lock;
  * instead of fopen/fwrite/fclose per line (~15 ms microSD stall per line during boot). */
 static volatile int g_log_quiet = 1;
 static volatile int g_log_enabled = 0;
+static volatile int g_log_mode = 0; /* 0=off, 1=basic, 2=fps, 3=full */
 static u64 g_boot_us;
 void (*dcr_log_tap)(const char *line) = NULL;
 
@@ -56,11 +58,20 @@ void log_init(const char *root) {
   }
 }
 
+static void log_write_raw(const void *data, size_t len, int trunc) {
+  int flags = SCE_O_WRONLY | SCE_O_CREAT | (trunc ? SCE_O_TRUNC : SCE_O_APPEND);
+  SceUID fd = sceIoOpen(g_log_path, flags, 0666);
+  if (fd >= 0) {
+    if (len > 0) sceIoWrite(fd, data, len);
+    sceIoClose(fd);
+  }
+}
+
 void vita_log_enable(int on) {
-  g_log_enabled = on ? 1 : 0;
+  g_log_mode = on;
+  g_log_enabled = on > 0 ? 1 : 0;
   if (g_log_enabled) {
-    FILE *f = fopen(g_log_path, "wb");
-    if (f) fclose(f);
+    log_write_raw("", 0, 1);
     log_flush_ring();
   } else {
     mutexLock(&g_log_lock);
@@ -80,11 +91,7 @@ void log_flush_ring(void) {
   }
   mutexLock(&g_log_lock);
   if (g_ring_pos > 0) {
-    FILE *f = fopen(g_log_path, "ab");
-    if (f) {
-      fwrite(g_ring, 1, g_ring_pos, f);
-      fclose(f);
-    }
+    log_write_raw(g_ring, g_ring_pos, 0);
     g_ring_pos = 0;
   }
   mutexUnlock(&g_log_lock);
@@ -117,6 +124,26 @@ void debugPrintf(const char *fmt, ...) {
   if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
   if (dcr_log_tap) dcr_log_tap(buf);
 
+  if (g_log_enabled && g_log_mode != 3) {
+    const char *msg = buf + pre;
+    int keep = 0;
+    if (g_log_mode == 1) { /* basic: 5s FPS + RAM + load summary + OOM */
+      keep = !strncmp(msg, "[fps]", 5) || !strncmp(msg, "[boot]", 6) ||
+             !strncmp(msg, "[vita]", 6) || !strncmp(msg, "[mem]", 5) ||
+             !strncmp(msg, "[oom]", 5) || !strncmp(msg, "[config]", 8) ||
+             !strncmp(msg, "[timing]", 8) || !strncmp(msg, "[texcache]", 10) ||
+             strstr(msg, "Resource Loading Time") != NULL;
+    } else if (g_log_mode == 2) { /* fps: deep FPS & hitch profiler */
+      keep = !strncmp(msg, "[fps", 4) || !strncmp(msg, "[gl]", 4) ||
+             !strncmp(msg, "[oom]", 5) || !strncmp(msg, "[vita]", 6) ||
+             !strncmp(msg, "[mem]", 5) || !strncmp(msg, "[config]", 8) ||
+             strstr(msg, "performance]") != NULL ||
+             strstr(msg, "Resource Loading Time") != NULL;
+    }
+    if (!keep)
+      return;
+  }
+
   mutexLock(&g_log_lock);
   if (!g_log_enabled) {
     /* Before dcr_config_load(), buffer early boot lines in RAM in case debug_log=true;
@@ -129,18 +156,10 @@ void debugPrintf(const char *fmt, ...) {
     return;
   }
   if (!g_log_quiet) {
-    FILE *f = fopen(g_log_path, "ab");
-    if (f) {
-      fwrite(buf, 1, (size_t)n, f);
-      fclose(f);
-    }
+    log_write_raw(buf, (size_t)n, 0);
   } else {
     if (g_ring_pos + (size_t)n >= RING_SZ) {
-      FILE *f = fopen(g_log_path, "ab");
-      if (f) {
-        fwrite(g_ring, 1, g_ring_pos, f);
-        fclose(f);
-      }
+      log_write_raw(g_ring, g_ring_pos, 0);
       g_ring_pos = 0;
     }
     memcpy(g_ring + g_ring_pos, buf, (size_t)n);

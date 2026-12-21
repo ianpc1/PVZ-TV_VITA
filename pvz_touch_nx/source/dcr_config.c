@@ -169,9 +169,9 @@ static const CfgOpt k_opts[] = {
     {"display", "fps_mode", "unlocked",
      "Values: unlocked, 60, 30 -- unlocked: VSync off (max FPS); 60: 60 Hz VSync; 30: locked 30 FPS at normal speed.",
      CFG_CHOICE, "unlocked,60,30", N},
-    {"debug", "debug_log", "false",
-     "Values: true, false -- Write debug_*.log files to ux0:data/pvztv/ (false: no log files created).",
-     CFG_BOOL, NULL, N},
+    {"debug", "debug_log", "0",
+     "Values: 0, 1, 2, 3 -- 0: off (no log files); 1: basic (5s FPS + RAM usage + load time); 2: fps (deep FPS & hitch profiler >= 33 ms); 3: full (all logs: loading, I/O, texcache, FPS, OOM).",
+     CFG_CHOICE, "0,1,2,3,false,true", N},
     {"debug", "log_java_calls", "false",
      "Values: true, false -- Log every JNI call to debug log (slow; for bug reports).",
      CFG_BOOL, NULL, N},
@@ -217,7 +217,10 @@ static void apply(void) {
   g_cfg.xbox_scheme = rt_config_int("controls", "scheme") == 0;
   g_cfg.second_touch = rt_config_bool("touch", "second_finger_on_lawn");
   g_cfg.load_mod = rt_config_bool("debug", "load_touch_mod");
-  g_cfg.debug_log = rt_config_bool("debug", "debug_log");
+  {
+    int dl = rt_config_int("debug", "debug_log");
+    g_cfg.debug_log = (dl == 4) ? DCR_LOG_OFF : (dl == 5) ? DCR_LOG_FULL : dl;
+  }
   g_cfg.fps_mode = rt_config_int("display", "fps_mode");
   const RtConfig *rt = rt_config();
   g_cfg.boost = 0;

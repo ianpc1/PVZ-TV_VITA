@@ -1,7 +1,9 @@
 /* vita/source/vita_gl.c -- EGL + OpenGL ES 1.x / 2.x backend over vitaGL (SOFTFP_ABI=1).
  * Implements gl_layer.h and all egl* entry points imported by libnative_code/libGameMain.
  */
+#include <malloc.h>
 #include <psp2/display.h>
+#include <psp2/kernel/processmgr.h>
 #include <vitaGL.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -149,6 +151,78 @@ EGLBoolean b_eglSwapInterval(EGLDisplay dpy, EGLint interval) {
 }
 extern volatile int g_vita_ime_active;
 
+/* Lightweight FPS-drop & texture-upload profiler (active only when debug_log=true). */
+static uint32_t g_prof_frame_tex_cnt;
+static uint64_t g_prof_frame_tex_us;
+static uint32_t g_prof_win_tex_cnt;
+static uint64_t g_prof_win_tex_us;
+
+static void fps_prof_frame(void) {
+  static uint64_t s_prev_us, s_win_start_us, s_last_drop_log_us;
+  static uint32_t s_win_frames, s_drops_55, s_drops_40, s_drops_25, s_worst_us;
+  int mode = dcr_config()->debug_log;
+
+  uint64_t now = (uint64_t)sceKernelGetProcessTimeWide();
+  uint32_t f_tex_cnt = g_prof_frame_tex_cnt;
+  uint64_t f_tex_us  = g_prof_frame_tex_us;
+  g_prof_frame_tex_cnt = 0;
+  g_prof_frame_tex_us  = 0;
+
+  if (!s_prev_us) {
+    s_prev_us = now;
+    s_win_start_us = now;
+    return;
+  }
+  uint64_t dt = now > s_prev_us ? (now - s_prev_us) : 0;
+  s_prev_us = now;
+
+  /* Ignore >1 s gaps (sleep/resume or initial boot) */
+  if (dt <= 1000000ull) {
+    s_win_frames++;
+    if (dt > s_worst_us) s_worst_us = (uint32_t)dt;
+    if (dt > 18200ull) s_drops_55++; /* < 55 fps */
+    if (dt > 25000ull) s_drops_40++; /* < 40 fps */
+    if (dt > 40000ull) s_drops_25++; /* < 25 fps */
+    /* Log individual hitches: >= 33 ms (< 30 fps) in fps mode, >= 75 ms in full mode; skipped in basic */
+    uint64_t drop_us = (mode == DCR_LOG_FPS) ? 33000ull : 75000ull;
+    uint64_t throttle_us = (mode == DCR_LOG_FPS) ? 100000ull : 250000ull;
+    if (mode != DCR_LOG_BASIC && dt >= drop_us && now - s_last_drop_log_us >= throttle_us) {
+      s_last_drop_log_us = now;
+      debugPrintf("[fps-drop] frame=%u dt=%u.%u ms (%.1f fps) tex=%u (%u.%u ms)\n",
+                  g_frames, (unsigned)(dt / 1000u), (unsigned)((dt % 1000u) / 100u),
+                  1e6 / (double)dt, f_tex_cnt,
+                  (unsigned)(f_tex_us / 1000u), (unsigned)((f_tex_us % 1000u) / 100u));
+    }
+  }
+
+  uint64_t win_dt = now - s_win_start_us;
+  if (win_dt >= 5000000ull && s_win_frames > 0) {
+    double avg = (double)s_win_frames * 1e6 / (double)win_dt;
+    double min_fps = s_worst_us ? 1e6 / (double)s_worst_us : avg;
+    struct mallinfo mi = mallinfo();
+    if (mode == DCR_LOG_FPS) {
+      debugPrintf("[fps] 5s avg=%.1f min=%.1f (worst=%u.%u ms) drops<55=%u <40=%u <25=%u tex=%u (%u ms) | heap=%u/%u MB\n",
+                  avg, min_fps, s_worst_us / 1000u, (s_worst_us % 1000u) / 100u,
+                  s_drops_55, s_drops_40, s_drops_25,
+                  g_prof_win_tex_cnt, (unsigned)(g_prof_win_tex_us / 1000ull),
+                  (unsigned)(mi.uordblks >> 20), (unsigned)(mi.arena >> 20));
+    } else {
+      debugPrintf("[fps] 5s avg=%.1f min=%.1f (worst=%u.%u ms) drops<40=%u drops<25=%u tex=%u (%u ms) | heap=%u/%u MB\n",
+                  avg, min_fps, s_worst_us / 1000u, (s_worst_us % 1000u) / 100u,
+                  s_drops_40, s_drops_25, g_prof_win_tex_cnt, (unsigned)(g_prof_win_tex_us / 1000ull),
+                  (unsigned)(mi.uordblks >> 20), (unsigned)(mi.arena >> 20));
+    }
+    s_win_start_us = now;
+    s_win_frames = 0;
+    s_drops_55 = 0;
+    s_drops_40 = 0;
+    s_drops_25 = 0;
+    s_worst_us = 0;
+    g_prof_win_tex_cnt = 0;
+    g_prof_win_tex_us = 0;
+  }
+}
+
 EGLBoolean b_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
   (void)dpy; (void)surface;
   if (dcr_present_hook)
@@ -158,6 +232,8 @@ EGLBoolean b_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     sceDisplayWaitVblankStartMulti(2);
   vglSwapBuffers(g_vita_ime_active ? GL_TRUE : GL_FALSE);
   g_frames++;
+  if (dcr_config()->debug_log)
+    fps_prof_frame();
   port_gl_after_swap(g_frames);
   if (dcr_frame_hook)
     dcr_frame_hook();
@@ -203,6 +279,7 @@ int g_vita_tex_keep_32bit = 0;
 static void shim_glTexImage2D(GLenum target, GLint level, GLint internalformat,
                               GLsizei width, GLsizei height, GLint border,
                               GLenum format, GLenum type, const void *data) {
+  uint64_t prof_t0 = dcr_config()->debug_log ? (uint64_t)sceKernelGetProcessTimeWide() : 0;
   if (!g_vita_tex_keep_32bit && data && level == 0 && type == GL_UNSIGNED_BYTE &&
       width > 0 && height > 0 && (format == GL_RGBA || format == GL_RGB)) {
     /* Only 2x2 downscale very large textures (>= 512x512 pixels, >= 1 MB) in VRAM
@@ -248,6 +325,11 @@ static void shim_glTexImage2D(GLenum target, GLint level, GLint internalformat,
                        GL_RGB, GL_UNSIGNED_SHORT_5_6_5, tmp);
         }
         free(tmp);
+        if (prof_t0) {
+          uint64_t dt = (uint64_t)sceKernelGetProcessTimeWide() - prof_t0;
+          g_prof_frame_tex_cnt++; g_prof_frame_tex_us += dt;
+          g_prof_win_tex_cnt++;   g_prof_win_tex_us += dt;
+        }
         return;
       }
     } else if ((size_t)width * (size_t)height >= 4096) {
@@ -276,11 +358,21 @@ static void shim_glTexImage2D(GLenum target, GLint level, GLint internalformat,
                        GL_RGB, GL_UNSIGNED_SHORT_5_6_5, tmp);
         }
         free(tmp);
+        if (prof_t0) {
+          uint64_t dt = (uint64_t)sceKernelGetProcessTimeWide() - prof_t0;
+          g_prof_frame_tex_cnt++; g_prof_frame_tex_us += dt;
+          g_prof_win_tex_cnt++;   g_prof_win_tex_us += dt;
+        }
         return;
       }
     }
   }
   glTexImage2D(target, level, internalformat, width, height, border, format, type, data);
+  if (prof_t0) {
+    uint64_t dt = (uint64_t)sceKernelGetProcessTimeWide() - prof_t0;
+    g_prof_frame_tex_cnt++; g_prof_frame_tex_us += dt;
+    g_prof_win_tex_cnt++;   g_prof_win_tex_us += dt;
+  }
 }
 
 typedef struct { const char *name; uintptr_t fn; } GlSym;

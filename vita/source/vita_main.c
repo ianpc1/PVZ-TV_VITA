@@ -24,9 +24,11 @@
 #include "util.h"
 
 /* Extended heap size (requires ATTRIBUTE2=12 in param.sfo for high-mem mode on Vita).
- * 334 MB leaves ~19 MB main RAM free for kubridge .so blocks (~11.5 MB) + 128 KB thread stacks. */
+ * 334 MB + 128 KB main stack + 64 KB hook pool leaves ~18.8 MB main RAM for kubridge + vitaGL + 320 KB thread stacks. */
 int _newlib_heap_size_user = 334 * 1024 * 1024;
-unsigned int sceUserMainThreadStackSize = 512 * 1024;
+unsigned int sceUserMainThreadStackSize = 128 * 1024;
+/* Keep segment 0 away from the end of a 64 KB page so vita-elf-create has room for SCE metadata. */
+static const uint8_t k_velf_seg0_pad[4096] __attribute__((used)) = {1};
 
 extern int port_load(const char *apk);
 extern void port_run(void);

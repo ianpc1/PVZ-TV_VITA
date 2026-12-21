@@ -1,8 +1,10 @@
 /* vita/source/vita_pvz_loader.c -- PvZ TV Touch module loader + Homura hook pool for PS Vita (kubridge). */
+#include <malloc.h>
 #include <kubridge.h>
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdlib.h>
@@ -26,6 +28,7 @@
 #include "rt_settings.h"
 #include "so_util.h"
 #include "util.h"
+#include "vita_lz4.h"
 
 #ifndef SCE_KERNEL_MEMBLOCK_TYPE_USER_RX
 #define SCE_KERNEL_MEMBLOCK_TYPE_USER_RX 0x0C20D050
@@ -34,7 +37,7 @@
 so_module g_mod_native, g_mod_game, g_mod_homura;
 
 /* ================================================================ pool */
-#define POOL_BYTES (512u * 1024)
+#define POOL_BYTES (64u * 1024)
 
 static SceUID g_pool_uid = -1;
 static uint8_t *g_pool;
@@ -337,30 +340,66 @@ typedef void (*op_delete_arr_fn)(void *ptr);
 static create_ird_fn    g_orig_es11_create_ird;
 static set_tex_fn       g_orig_es11_set_tex;
 static op_delete_arr_fn g_op_delete_arr;
+static void            *g_es11_render_dev;
+static SceUID           g_gl_tid;
 static uint32_t         g_purged_cnt;
 static uint32_t         g_purged_kb;
 
-static inline void maybe_purge_img_bits(void *img) {
+typedef void (*devimg_set_bits_fn)(void *img, uint32_t *bits, int w, int h, int commit);
+static devimg_set_bits_fn g_orig_devimg_set_bits;
+
+/* Lock-protected queue of finished large MemoryImage* pushed by LoadingThread (Core 1)
+ * via DeviceImage::TakeBits and uploaded to CDRAM + CPU-mBits-purged on the GL thread (Core 0).
+ * Catches 100% of LoadingImages, reanim/, particles/, and libHomura addonFiles/ (~200+ MB). */
+#define PREUP_CAP 4096u
+#define PREUP_MAX_PURGE_KB (220u * 1024u) /* ~70-80 MB in 16-bit/downscaled CDRAM */
+typedef struct {
+  void    *img;
+  uint32_t frame;
+} PreupEnt;
+static PreupEnt g_preup_q[PREUP_CAP];
+static uint32_t g_preup_head, g_preup_tail;
+static volatile uint32_t g_preup_cur_frame;
+static Mutex    g_preup_lock;
+
+static void hook_devimg_set_bits(void *img, uint32_t *bits, int w, int h, int commit) {
+  g_orig_devimg_set_bits(img, bits, w, h, commit);
+  if (!img || !g_gl_tid || sceKernelGetThreadId() == g_gl_tid)
+    return;
+  if (w > 0 && h > 0 && (int64_t)w * h >= 4096 && g_purged_kb < PREUP_MAX_PURGE_KB) {
+    mutexLock(&g_preup_lock);
+    if ((g_preup_head - g_preup_tail) < PREUP_CAP) {
+      uint32_t idx = g_preup_head++ & (PREUP_CAP - 1u);
+      g_preup_q[idx].img = img;
+      g_preup_q[idx].frame = g_preup_cur_frame;
+    }
+    mutexUnlock(&g_preup_lock);
+  }
+}
+
+static inline void maybe_purge_img_bits(void *img, int allow_empty_path) {
   if (!img || !g_op_delete_arr)
     return;
   void *bits = *(void **)((char *)img + 0x78);
   if (!bits)
     return;
   /* Never purge render targets, volatile images, or dynamically created images
-   * with empty mFilePath (such as GamepadControls::mPreviewImage 512x512). */
+   * with empty mFilePath (such as GamepadControls::mPreviewImage 512x512) on draw. */
   uint32_t flags = *(uint32_t *)((char *)img + 0x04);
   if (flags & 0x60u)
     return;
   if (*(uint8_t *)((char *)img + 0x94)) /* mVolatile */
     return;
-  const char *fp = *(const char **)((char *)img + 0x18); /* COW std::string mFilePath */
-  if (!fp || ((const int *)fp)[-3] <= 0)
-    return;
+  if (!allow_empty_path) {
+    const char *fp = *(const char **)((char *)img + 0x18); /* COW std::string mFilePath */
+    if (!fp || ((const int *)fp)[-3] <= 0)
+      return;
+  }
   void *rdata  = *(void **)((char *)img + 0x08);
   void *parent = *(void **)((char *)img + 0xa8);
   int w = *(int *)((char *)img + 0x24);
   int h = *(int *)((char *)img + 0x28);
-  if (rdata && !parent && w > 0 && h > 0 && (int64_t)w * h >= 32768) {
+  if (rdata && !parent && w > 0 && h > 0 && (int64_t)w * h >= 4096) {
     g_op_delete_arr(bits);
     *(void **)((char *)img + 0x78) = NULL;
     *(uint8_t *)((char *)img + 0x95) = 1; /* mPurgeBits */
@@ -403,25 +442,67 @@ static int is_menu_or_load_bg(const void *img) {
 }
 
 static int hook_es11_create_ird(void *render_dev, void *img) {
+  if (render_dev && !g_es11_render_dev) {
+    g_es11_render_dev = render_dev;
+    g_gl_tid = sceKernelGetThreadId();
+  }
   int prev = g_vita_tex_keep_32bit;
   if (is_menu_or_load_bg(img))
     g_vita_tex_keep_32bit = 1;
   int ok = g_orig_es11_create_ird(render_dev, img);
   g_vita_tex_keep_32bit = prev;
   if (ok)
-    maybe_purge_img_bits(img);
+    maybe_purge_img_bits(img, 0);
   return ok;
 }
 
 static int hook_es11_set_tex(void *render_dev, int stage, void *img) {
+  if (render_dev && !g_es11_render_dev) {
+    g_es11_render_dev = render_dev;
+    g_gl_tid = sceKernelGetThreadId();
+  }
   int prev = g_vita_tex_keep_32bit;
   if (is_menu_or_load_bg(img))
     g_vita_tex_keep_32bit = 1;
   int ok = g_orig_es11_set_tex(render_dev, stage, img);
   g_vita_tex_keep_32bit = prev;
   if (ok && img)
-    maybe_purge_img_bits(img);
+    maybe_purge_img_bits(img, 0);
   return ok;
+}
+
+/* Called on the GL thread right after vglSwapBuffers() to upload queued large images to
+ * CDRAM and immediately purge their CPU mBits while LoadingThread runs on Core 1. */
+void port_gl_after_swap(uint32_t frame) {
+  g_preup_cur_frame = frame;
+  if (!g_gl_tid)
+    g_gl_tid = sceKernelGetThreadId();
+  if (!g_es11_render_dev || !g_orig_es11_create_ird || g_purged_kb >= PREUP_MAX_PURGE_KB)
+    return;
+  uint64_t t0 = (uint64_t)sceKernelGetProcessTimeWide();
+  for (int batch = 0; batch < 32; batch++) {
+    void *img = NULL;
+    mutexLock(&g_preup_lock);
+    if (g_preup_tail < g_preup_head) {
+      PreupEnt *e = &g_preup_q[g_preup_tail & (PREUP_CAP - 1u)];
+      /* Wait 1 frame so SexyAppBase::GetImage finishes assigning mFilePath after TakeBits */
+      if (e->frame < frame) {
+        img = e->img;
+        g_preup_tail++;
+      }
+    }
+    mutexUnlock(&g_preup_lock);
+    if (!img)
+      break;
+    if (*(void **)((char *)img + 0x78) && !*(void **)((char *)img + 0x08) &&
+        !*(void **)((char *)img + 0xa8) && !(*(uint32_t *)((char *)img + 0x04) & 0x60u) &&
+        !*(uint8_t *)((char *)img + 0x94)) {
+      if (hook_es11_create_ird(g_es11_render_dev, img))
+        maybe_purge_img_bits(img, 1);
+    }
+    if ((uint64_t)sceKernelGetProcessTimeWide() - t0 >= 12000ull) /* <= 12 ms/frame */
+      break;
+  }
 }
 
 static void install_es11_purge_hook(void) {
@@ -443,6 +524,23 @@ static void install_es11_purge_hook(void) {
       g_orig_es11_set_tex = (set_tex_fn)orig_tex;
       vt[i] = (uint32_t)(uintptr_t)&hook_es11_set_tex;
       debugPrintf("[tex] hooked ES11::SetTexture at vtable[%d]\n", i);
+    }
+  }
+
+  /* Hook DeviceImage::TakeBits via _ZTVN4Sexy11DeviceImageE[60] (obj+0xe8) so EVERY large
+   * image loaded on LoadingThread (LoadingImages, reanim/, particles/, AND libHomura
+   * addonFiles/) is uploaded to CDRAM and its CPU mBits purged on Core 0. */
+  uintptr_t di_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTVN4Sexy11DeviceImageE");
+  uintptr_t mi_tb  = so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy11MemoryImage8TakeBitsEPjiib");
+  if (di_ztv && mi_tb) {
+    uint32_t *dvt = (uint32_t *)di_ztv;
+    for (int i = 0; i < 80; i++) {
+      if (dvt[i] == (uint32_t)mi_tb) {
+        g_orig_devimg_set_bits = (devimg_set_bits_fn)mi_tb;
+        dvt[i] = (uint32_t)(uintptr_t)&hook_devimg_set_bits;
+        debugPrintf("[tex] hooked DeviceImage::TakeBits at vtable[%d] (universal GL pre-upload + purge)\n", i);
+        break;
+      }
     }
   }
 }
@@ -492,8 +590,8 @@ typedef struct {
 static ApkPngEnt *g_apk_pngs;
 static uint32_t   g_apk_png_cnt;
 
-/* 16-slot bounded pre-decode ring populated on Core 2 by png_prefetch_thread */
-#define PF_SLOTS 16
+/* 4-slot bounded pre-decode ring populated on Core 2 by png_prefetch_thread */
+#define PF_SLOTS 4
 typedef struct {
   uint64_t  rel_hash;
   uint32_t *bits;
@@ -508,8 +606,9 @@ static uint32_t  g_pf_qlen;
 static volatile int g_pf_stop;
 static int       g_pf_evict_rr;
 
-/* Forward decl for single-file texcache lookup */
+/* Forward decls for single-file LZ4 texcache lookup */
 static int tc_blob_has_rel(uint64_t rel_hash);
+static uint32_t g_tc_blob_cnt;
 
 static uint64_t fnv1a_path(const char *s, int len) {
   uint64_t h = 14695981039346656037ull;
@@ -575,22 +674,27 @@ static int apk_png_decode_entry(ApkPngEnt *e, uint32_t **out_bits, int *out_w, i
 
 static int png_prefetch_thread(SceSize args, void *argp) {
   (void)args; (void)argp;
+  /* Wait until LoadingThread starts decoding images so Core 2 doesn't churn/fragment
+   * the heap while Core 1 is busy compiling the 12 cached fonts on a fresh install. */
+  while (!g_pf_stop && g_neon_hits == 0 && g_tc_hits < 10)
+    sceKernelDelayThread(50000);
+
   for (uint32_t qi = 0; qi < g_pf_qlen && !g_pf_stop; qi++) {
     uint64_t rh = g_pf_queue[qi];
     if (tc_blob_has_rel(rh)) continue; /* already in sequential texcache.bin */
     ApkPngEnt *e = apk_png_find(rh);
     if (!e || e->has_alpha_pair) continue;
 
-    /* Find a free slot; if full for > 20 ms, evict oldest slot so Core 2 never stalls */
+    /* Wait up to 2 s for a free slot before evicting so Core 2 never thrashes dlmalloc */
     int free_idx = -1;
-    for (int tries = 0; tries < 10 && !g_pf_stop; tries++) {
+    for (int tries = 0; tries < 200 && !g_pf_stop; tries++) {
       mutexLock(&g_pf_lock);
       for (int i = 0; i < PF_SLOTS; i++) {
         if (!g_pf_slots[i].ready) { free_idx = i; break; }
       }
       mutexUnlock(&g_pf_lock);
       if (free_idx >= 0) break;
-      sceKernelDelayThread(2000);
+      sceKernelDelayThread(10000);
     }
     if (g_pf_stop) break;
     if (free_idx < 0) {
@@ -715,6 +819,11 @@ static void apk_png_index_and_prefetch(void) {
   free(cd);
   debugPrintf("[neon-png] indexed %u APK image stems (all locales)\n", g_apk_png_cnt);
 
+  /* On 2nd+ boot (PVZ3 cache already populated), skip 1st-boot PNG pre-decoder so Core 2
+   * does not compete with Core 1's single-threaded LoadingThreadProc() on L2/memory bus. */
+  if (g_tc_blob_cnt > 100)
+    return;
+
   /* Parse LoadingImages from resources.xml and launch 2nd-core pre-decoder for uncached PNGs */
   if (rx_usz > 0 && rx_usz < 2u * 1024u * 1024u) {
     uint8_t lh[30];
@@ -798,11 +907,13 @@ static void apk_png_index_and_prefetch(void) {
   }
 }
 
-/* --- Single-file sequential texture cache (ux0:data/pvztv/texcache.bin + .idx) ---
- * Stores ALL decoded >= 16x16 RGBA images in one append-only file with one open fd.
- * Eliminates both libpng decoding and hundreds of microSD sceIoOpen/Close syscalls. */
-#define TEXCACHE2_MAGIC 0x50565A32u /* "PVZ2" */
-#define TC_BLOB_CAP     8192u       /* power of 2; holds up to ~5000 cached textures */
+/* --- Single-file sequential LZ4 texture cache (ux0:data/pvztv/texcache.bin + .idx) ---
+ * Stores decoded RGBA32 images as LZ4-compressed blocks in one append-only file
+ * in exact LoadingThreadProc() request order. Direct 512 KB sequential read-ahead +
+ * zero-copy LZ4 decompress straight into mBits (no 2nd-core slab/bus contention). */
+#define TEXCACHE3_MAGIC 0x50565A33u /* "PVZ3" (LZ4-compressed sequential blocks) */
+#define TC_BLOB_CAP     8192u       /* power of 2; holds up to ~6000 cached textures */
+#define TC_RA_SIZE      (128u * 1024u) /* 128 KB sequential read-ahead buffer */
 
 typedef struct {
   uint32_t magic;
@@ -811,10 +922,12 @@ typedef struct {
 
 typedef struct {
   uint64_t hash;     /* FNV-1a(path, flags) */
-  uint64_t rel_hash; /* FNV-1a(normalized rel path) for pre-decoder skip */
+  uint64_t rel_hash; /* FNV-1a(normalized rel path) for 1st-boot pre-decoder skip */
   uint32_t off;      /* byte offset in texcache.bin */
+  uint32_t comp_sz;  /* LZ4 compressed size; 0 = raw RGBA32 (w*h*4 bytes) */
   uint16_t w;
   uint16_t h;
+  uint32_t flags;    /* reserved (0), keeps struct 32 bytes packed */
 } TcBlobEnt;
 
 static TcBlobEnt *g_tc_blob;
@@ -823,6 +936,20 @@ static SceUID     g_tc_bin_fd = -1;
 static SceUID     g_tc_idx_fd = -1;
 static uint32_t   g_tc_bin_end;
 static Mutex      g_tc_lock;
+static Mutex      g_tc_io_lock;
+static uint8_t   *g_tc_ra_buf;
+static uint32_t   g_tc_ra_off;
+static uint32_t   g_tc_ra_len;
+static Mutex      g_tc_dec_lock;
+static uint8_t   *g_tc_c1_scratch;
+static size_t     g_tc_c1_cap;
+
+static uint64_t   g_tc_io_us;
+static uint32_t   g_tc_io_calls;
+static uint64_t   g_tc_io_bytes;
+static uint64_t   g_tc_lz4_us;
+static uint64_t   g_tc_c1_us;
+static uint64_t   g_tc_neon_us;
 
 static uint64_t fnv1a_64(const char *s, int len, int a, int b, int c) {
   uint64_t h = 14695981039346656037ull;
@@ -836,15 +963,20 @@ static uint64_t fnv1a_64(const char *s, int len, int a, int b, int c) {
   return h ? h : 1ull;
 }
 
-static TcBlobEnt *tc_blob_find(uint64_t h) {
-  if (!g_tc_blob || !h) return NULL;
+static int tc_blob_find_slot(uint64_t h) {
+  if (!g_tc_blob || !h) return -1;
   uint32_t slot = (uint32_t)(h & (TC_BLOB_CAP - 1u));
   for (uint32_t i = 0; i < TC_BLOB_CAP; i++) {
-    if (g_tc_blob[slot].hash == h) return &g_tc_blob[slot];
-    if (g_tc_blob[slot].hash == 0) return NULL;
+    if (g_tc_blob[slot].hash == h) return (int)slot;
+    if (g_tc_blob[slot].hash == 0) return -1;
     slot = (slot + 1u) & (TC_BLOB_CAP - 1u);
   }
-  return NULL;
+  return -1;
+}
+
+static TcBlobEnt *tc_blob_find(uint64_t h) {
+  int slot = tc_blob_find_slot(h);
+  return slot >= 0 ? &g_tc_blob[slot] : NULL;
 }
 
 static void tc_blob_put(const TcBlobEnt *ent) {
@@ -862,11 +994,92 @@ static void tc_blob_put(const TcBlobEnt *ent) {
 
 static int tc_blob_has_rel(uint64_t rel_hash) {
   if (!g_tc_blob || !rel_hash) return 0;
-  /* Quick linear check only used by background Core 2 thread; g_tc_blob_cnt <= ~4000 */
+  /* Quick linear check only used by 1st-boot background Core 2 thread */
   for (uint32_t i = 0; i < TC_BLOB_CAP; i++) {
     if (g_tc_blob[i].hash && g_tc_blob[i].rel_hash == rel_hash)
       return 1;
   }
+  return 0;
+}
+
+/* Sequential 1 MB read-ahead pread over texcache.bin (turns ~2600 syscalls into ~50). */
+static int tc_bin_pread(uint32_t off, void *dst, uint32_t len) {
+  if (g_tc_bin_fd < 0 || !dst || !len)
+    return -1;
+  mutexLock(&g_tc_io_lock);
+  if (!g_tc_ra_buf)
+    g_tc_ra_buf = (uint8_t *)malloc(TC_RA_SIZE);
+
+  if (g_tc_ra_buf && len <= TC_RA_SIZE) {
+    if (off >= g_tc_ra_off && (uint64_t)off + len <= (uint64_t)g_tc_ra_off + g_tc_ra_len) {
+      memcpy(dst, g_tc_ra_buf + (off - g_tc_ra_off), len);
+      mutexUnlock(&g_tc_io_lock);
+      return (int)len;
+    }
+    uint64_t io_t0 = (uint64_t)sceKernelGetProcessTimeWide();
+    int rd = sceIoPread(g_tc_bin_fd, g_tc_ra_buf, (SceSize)TC_RA_SIZE, (SceOff)off);
+    g_tc_io_us += (uint64_t)sceKernelGetProcessTimeWide() - io_t0;
+    g_tc_io_calls++;
+    if (rd > 0) {
+      g_tc_io_bytes += (uint64_t)rd;
+      g_tc_ra_off = off;
+      g_tc_ra_len = (uint32_t)rd;
+      if ((uint32_t)rd >= len) {
+        memcpy(dst, g_tc_ra_buf, len);
+        mutexUnlock(&g_tc_io_lock);
+        return (int)len;
+      }
+    }
+    mutexUnlock(&g_tc_io_lock);
+    return -1;
+  }
+
+  uint64_t io_t0 = (uint64_t)sceKernelGetProcessTimeWide();
+  int got = sceIoPread(g_tc_bin_fd, dst, (SceSize)len, (SceOff)off);
+  g_tc_io_us += (uint64_t)sceKernelGetProcessTimeWide() - io_t0;
+  g_tc_io_calls++;
+  if (got > 0) g_tc_io_bytes += (uint64_t)got;
+  mutexUnlock(&g_tc_io_lock);
+  return got == (int)len ? (int)len : -1;
+}
+
+static int tc_decode_into(const TcBlobEnt *e, uint8_t *dst,
+                          uint8_t **scratch, size_t *scratch_cap) {
+  if (!e || e->w == 0 || e->h == 0 || !dst)
+    return -1;
+  size_t nbytes = (size_t)e->w * (size_t)e->h * 4u;
+  if (e->comp_sz == 0) {
+    return tc_bin_pread(e->off, dst, (uint32_t)nbytes) == (int)nbytes ? 0 : -1;
+  }
+  if (*scratch_cap < e->comp_sz) {
+    uint8_t *nb = (uint8_t *)realloc(*scratch, e->comp_sz);
+    if (!nb)
+      return -1;
+    *scratch = nb;
+    *scratch_cap = e->comp_sz;
+  }
+  if (tc_bin_pread(e->off, *scratch, e->comp_sz) != (int)e->comp_sz)
+    return -1;
+  uint64_t lz_t0 = (uint64_t)sceKernelGetProcessTimeWide();
+  int dec_rc = vita_lz4_decompress(*scratch, (int)e->comp_sz, dst, (int)nbytes);
+  __atomic_fetch_add(&g_tc_lz4_us, (uint64_t)sceKernelGetProcessTimeWide() - lz_t0, __ATOMIC_RELAXED);
+  return dec_rc == (int)nbytes ? 0 : -1;
+}
+
+static int tc_decode_entry(const TcBlobEnt *e, uint32_t **out_bits,
+                           uint8_t **scratch, size_t *scratch_cap) {
+  if (!e || e->w == 0 || e->h == 0 || !g_op_new_arr)
+    return -1;
+  size_t nbytes = (size_t)e->w * (size_t)e->h * 4u;
+  uint32_t *bits = (uint32_t *)g_op_new_arr(nbytes + 16u);
+  if (!bits)
+    return -1;
+  memset((uint8_t *)bits + nbytes, 0, 16u);
+  if (tc_decode_into(e, (uint8_t *)bits, scratch, scratch_cap) != 0) {
+    if (g_op_delete_arr) g_op_delete_arr(bits);
+    return -1;
+  }
+  *out_bits = bits;
   return 0;
 }
 
@@ -889,7 +1102,7 @@ static void texcache_init_dirs(void) {
   if (ifd >= 0 && sceIoGetstat(bin_p, &bst) == 0) {
     TcIdxHdr hdr;
     if (sceIoRead(ifd, &hdr, sizeof hdr) == (int)sizeof hdr &&
-        hdr.magic == TEXCACHE2_MAGIC && hdr.apk_sz == g_texcache_apk_sz) {
+        hdr.magic == TEXCACHE3_MAGIC && hdr.apk_sz == g_texcache_apk_sz) {
       valid = 1;
       g_tc_bin_end = (uint32_t)bst.st_size;
       TcBlobEnt batch[128];
@@ -897,8 +1110,10 @@ static void texcache_init_dirs(void) {
       while ((r = sceIoRead(ifd, batch, sizeof batch)) > 0) {
         int n = r / (int)sizeof(TcBlobEnt);
         for (int i = 0; i < n; i++) {
-          uint64_t end = (uint64_t)batch[i].off + (uint64_t)batch[i].w * batch[i].h * 4ull;
-          if (batch[i].w > 0 && batch[i].h > 0 && end <= g_tc_bin_end)
+          uint64_t raw_sz = (uint64_t)batch[i].w * batch[i].h * 4ull;
+          uint64_t disk_sz = batch[i].comp_sz ? (uint64_t)batch[i].comp_sz : raw_sz;
+          uint64_t end = (uint64_t)batch[i].off + disk_sz;
+          if (batch[i].w > 0 && batch[i].h > 0 && disk_sz > 0 && end <= g_tc_bin_end)
             tc_blob_put(&batch[i]);
         }
       }
@@ -916,11 +1131,11 @@ static void texcache_init_dirs(void) {
     g_tc_bin_fd = sceIoOpen(bin_p, SCE_O_RDWR | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     g_tc_idx_fd = sceIoOpen(idx_p, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     if (g_tc_idx_fd >= 0) {
-      TcIdxHdr hdr = { TEXCACHE2_MAGIC, g_texcache_apk_sz };
+      TcIdxHdr hdr = { TEXCACHE3_MAGIC, g_texcache_apk_sz };
       sceIoWrite(g_tc_idx_fd, &hdr, sizeof hdr);
     }
   }
-  debugPrintf("[texcache] single-file blob ready: %u indexed (%u MB)\n",
+  debugPrintf("[texcache] PVZ3 LZ4 blob ready: %u indexed (%u MB)\n",
               g_tc_blob_cnt, g_tc_bin_end >> 20);
 }
 
@@ -938,23 +1153,44 @@ static void *make_imagelib_image(int w, int h, uint32_t *bits) {
 }
 
 static void texcache_save_blob(uint64_t hash, uint64_t rel_hash, int w, int h, const void *bits) {
-  if (!bits || w <= 0 || h <= 0 || w > 4096 || h > 4096 || (int64_t)w * h < 256)
+  if (!bits || w <= 0 || h <= 0 || w > 4096 || h > 4096)
     return;
   if (g_tc_bin_fd < 0 || g_tc_idx_fd < 0)
     return;
   size_t nbytes = (size_t)w * (size_t)h * 4u;
+
+  /* Compress into reusable static buffers (<= 256 KB, 0 heap fragmentation, 0 stack htab);
+   * store raw (comp_sz=0) if larger or LZ4 shrinks < 12.5%. */
+  static uint8_t  s_comp_buf[256 * 1024];
+  static uint32_t s_lz4_htab[4096];
+  uint32_t comp_sz = 0;
+  const void *wr_ptr = bits;
+  size_t wr_len = nbytes;
+
   mutexLock(&g_tc_lock);
-  if (!tc_blob_find(hash) && (uint64_t)g_tc_bin_end + nbytes < 320ull * 1024u * 1024u) {
+  if (!tc_blob_find(hash) && (uint64_t)g_tc_bin_end + wr_len < 320ull * 1024u * 1024u) {
+    if (nbytes >= 64u && nbytes <= sizeof(s_comp_buf)) {
+      size_t max_c = nbytes - (nbytes >> 3);
+      int c = vita_lz4_compress((const uint8_t *)bits, (int)nbytes, s_comp_buf, (int)max_c, s_lz4_htab);
+      if (c > 0) {
+        comp_sz = (uint32_t)c;
+        wr_ptr = s_comp_buf;
+        wr_len = (size_t)c;
+      }
+    }
     uint32_t off = g_tc_bin_end;
-    if (sceIoPwrite(g_tc_bin_fd, bits, (SceSize)nbytes, (SceOff)off) == (int)nbytes) {
-      TcBlobEnt ent = { hash, rel_hash, off, (uint16_t)w, (uint16_t)h };
+    mutexLock(&g_tc_io_lock);
+    int wr_ok = (sceIoPwrite(g_tc_bin_fd, wr_ptr, (SceSize)wr_len, (SceOff)off) == (int)wr_len);
+    mutexUnlock(&g_tc_io_lock);
+    if (wr_ok) {
+      TcBlobEnt ent = { hash, rel_hash, off, comp_sz, (uint16_t)w, (uint16_t)h, 0 };
       if (sceIoWrite(g_tc_idx_fd, &ent, sizeof ent) == (int)sizeof ent) {
-        g_tc_bin_end = off + (uint32_t)nbytes;
+        g_tc_bin_end = off + (uint32_t)wr_len;
         tc_blob_put(&ent);
         g_tc_saved++;
         if (g_tc_saved == 1 || (g_tc_saved % 500) == 0)
-          debugPrintf("[texcache] populated %u textures (%u MB, hits=%u neon=%u pf=%u)\n",
-                      g_tc_saved, g_tc_bin_end >> 20, g_tc_hits, g_neon_hits, g_pf_hits);
+          debugPrintf("[texcache] populated %u LZ4 textures (%u MB, hits=%u neon=%u)\n",
+                      g_tc_saved, g_tc_bin_end >> 20, g_tc_hits, g_neon_hits);
       }
     }
   }
@@ -1013,35 +1249,49 @@ static void *hook_imagelib_get_image(const void *std_str, int look_alpha, int ch
   int rlen = normalize_rel_png(s, slen, rel, sizeof rel);
   uint64_t rh = rlen > 0 ? fnv1a_path(rel, rlen) : 0;
 
-  /* 1. Single-file sequential texcache.bin hit (0 sceIoOpen, 0 libpng);
+  /* 1. Single-file sequential LZ4 texcache.bin hit (512 KB read-ahead, zero-copy LZ4);
    * skip cache when a loose override exists on disk (e.g. Vita logo / PS button sheets). */
   int on_disk_override = (rlen > 0 && img_exists_on_disk(rel));
   TcBlobEnt found = {0};
   int have_tc = 0;
   if (!on_disk_override) {
     mutexLock(&g_tc_lock);
-    TcBlobEnt *te = tc_blob_find(hash);
-    if (te) { found = *te; have_tc = 1; }
+    int slot = tc_blob_find_slot(hash);
+    if (slot >= 0) {
+      found = g_tc_blob[slot];
+      have_tc = 1;
+    }
     mutexUnlock(&g_tc_lock);
   }
 
   if (have_tc && g_tc_bin_fd >= 0) {
-    size_t nbytes = (size_t)found.w * (size_t)found.h * 4u;
-    uint32_t *bits = (uint32_t *)g_op_new_arr(nbytes + 16u);
-    if (bits) {
-      memset((char *)bits + nbytes, 0, 16u);
-      int got = sceIoPread(g_tc_bin_fd, bits, (SceSize)nbytes, (SceOff)found.off);
-      if (got == (int)nbytes) {
-        void *img = make_imagelib_image(found.w, found.h, bits);
-        if (img) {
-          g_tc_hits++;
-          if (g_tc_hits == 1 || (g_tc_hits % 500) == 0)
-            debugPrintf("[texcache] hits=%u neon=%u pf=%u neg=%u misses=%u\n",
-                        g_tc_hits, g_neon_hits, g_pf_hits, g_tc_neg_hits, g_tc_misses);
-          return img;
+    uint64_t c1_t0 = (uint64_t)sceKernelGetProcessTimeWide();
+    uint32_t *bits = NULL;
+    mutexLock(&g_tc_dec_lock);
+    int rc = tc_decode_entry(&found, &bits, &g_tc_c1_scratch, &g_tc_c1_cap);
+    if (g_tc_c1_cap > 256u * 1024u) {
+      free(g_tc_c1_scratch);
+      g_tc_c1_scratch = NULL;
+      g_tc_c1_cap = 0;
+    }
+    mutexUnlock(&g_tc_dec_lock);
+
+    if (rc == 0 && bits) {
+      void *img = make_imagelib_image(found.w, found.h, bits);
+      g_tc_c1_us += (uint64_t)sceKernelGetProcessTimeWide() - c1_t0;
+      if (img) {
+        g_tc_hits++;
+        if (g_tc_hits == 1 || (g_tc_hits % 500) == 0) {
+          struct mallinfo mi = mallinfo();
+          debugPrintf("[texcache] hits=%u neon=%u pf=%u neg=%u misses=%u | c1=%llu ms io=%llu ms (%u calls, %llu MB) lz4=%llu ms | heap=%u/%u MB\n",
+                      g_tc_hits, g_neon_hits, g_pf_hits, g_tc_neg_hits, g_tc_misses,
+                      (unsigned long long)(g_tc_c1_us / 1000ull),
+                      (unsigned long long)(g_tc_io_us / 1000ull), g_tc_io_calls,
+                      (unsigned long long)(g_tc_io_bytes >> 20),
+                      (unsigned long long)(g_tc_lz4_us / 1000ull),
+                      (unsigned)(mi.uordblks >> 20), (unsigned)(mi.arena >> 20));
         }
-      } else if (g_op_delete_arr) {
-        g_op_delete_arr(bits);
+        return img;
       }
     }
   }
@@ -1049,7 +1299,7 @@ static void *hook_imagelib_get_image(const void *std_str, int look_alpha, int ch
   /* 2. Negative cache + 2nd-core NEON pre-decoder + direct VitaSDK NEON libpng16 */
   if (g_apk_pngs && rlen > 0) {
     ApkPngEnt *e = apk_png_find(rh);
-    int on_disk = img_exists_on_disk(rel);
+    int on_disk = on_disk_override;
 
     /* Fast negative hit: image stem is neither in the APK (any locale) nor on disk */
     if (!e && !on_disk) {
@@ -1083,7 +1333,10 @@ static void *hook_imagelib_get_image(const void *std_str, int look_alpha, int ch
       if (!(look_alpha && e->has_alpha_pair)) {
         uint32_t *bits = NULL;
         int w = 0, h = 0;
-        if (apk_png_decode_entry(e, &bits, &w, &h) == 0) {
+        uint64_t nt0 = (uint64_t)sceKernelGetProcessTimeWide();
+        int nrc = apk_png_decode_entry(e, &bits, &w, &h);
+        g_tc_neon_us += (uint64_t)sceKernelGetProcessTimeWide() - nt0;
+        if (nrc == 0) {
           g_neon_hits++;
           texcache_save_blob(hash, rh, w, h, bits);
           void *img = make_imagelib_image(w, h, bits);
@@ -1149,6 +1402,23 @@ static void install_imagelib_texcache_hook(void) {
   *(uint32_t *)(patch + 2) = (uint32_t)((uintptr_t)&hook_imagelib_get_image | 1u);
   patch[4] = 0xbf00;                                 /* nop */
   memcpy(code, patch, sizeof patch);
+  /* Stop RenderStateManager::Context ctors from pre-reserving 256 JournalEntries (11,264 B
+   * each, ~80-120 MB wasted across thousands of empty contexts); vector still grows on demand. */
+  {
+    uintptr_t c1 = so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy18RenderStateManager7ContextC1Ev");
+    uintptr_t c2 = so_try_find_addr_rx(&g_mod_game, "_ZN4Sexy18RenderStateManager7ContextC1ERKS1_");
+    int patched = 0;
+    if (c1) {
+      uint16_t *p = (uint16_t *)((c1 & ~1u) + 4u);
+      if (p[0] == 0xf44fu && p[1] == 0x7180u) { p[0] = 0xf04fu; p[1] = 0x0100u; patched++; }
+    }
+    if (c2) {
+      uint16_t *p = (uint16_t *)((c2 & ~1u) + 8u);
+      if (p[0] == 0xf44fu && p[1] == 0x7180u) { p[0] = 0xf04fu; p[1] = 0x0100u; patched++; }
+    }
+    if (patched)
+      debugPrintf("[mem] patched %d RenderStateManager::Context::reserve(256 -> 0) sites\n", patched);
+  }
   texcache_init_dirs();
   debugPrintf("[texcache] hooked ImageLib::GetImage (apk_sz=%u)\n", g_texcache_apk_sz);
 }

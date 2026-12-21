@@ -185,7 +185,7 @@ const char *dcr_translate_path(const char *path, char *out, size_t cap) {
   if (r && out && cap)
     r = port_path_fixup(r, out, cap);
   static int logged;
-  if (dcr_path_traced(path) && logged < 64) {
+  if (logged < 64 && dcr_path_traced(path)) {
     logged++;
     debugPrintf("[path] %s -> %s\n", path, r);
   }

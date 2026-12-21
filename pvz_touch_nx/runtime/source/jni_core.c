@@ -497,6 +497,10 @@ static JField *field_id(JClass *c, const char *name, const char *sig, int is_sta
     }
   }
   JField *f = calloc(1, sizeof *f);
+  if (!f) {
+    mutexUnlock(&g_lock);
+    return NULL;
+  }
   f->magic = JFIELD_MAGIC;
   f->cls = c;
   snprintf(f->name, sizeof f->name, "%s", name);
@@ -1251,6 +1255,8 @@ static void j_ReleasePrimitiveArrayCritical(void *env, jobj_t a, void *p, jint m
 /* ----- direct buffers ----- */
 static jobj_t j_NewDirectByteBuffer(void *env, void *addr, jlong cap) {
   JObj *o = jni_new("java/nio/DirectByteBuffer");
+  if (!o)
+    return NULL;
   o->p = addr;
   o->v[0] = (intptr_t)cap;
   return o;

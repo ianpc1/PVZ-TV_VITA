@@ -39,7 +39,7 @@
  * Widget::mWidgetManager +0x18 (WidgetManager::SetFocus); Widget mX mY mWidth
  * mHeight +0x34..+0x40, mWidgetId +0x70, mVisible +0x74, mDisabled +0x76,
  * mParent +0x1c, mFocusedChildWidget +0xdc,
- * mFocusLinks[up, down, left, right] +0xc0 (the mod's Widget.h). MIT.
+ * mFocusLinks[up, down, left, right] +0xc4 (Widget::SetFocusLink). MIT.
  */
 #include <stdint.h>
 #include <string.h>
@@ -83,7 +83,7 @@ typedef void (*fn_btn_set_font)(void *btn, void *font);
 #define W_ID 0x70
 #define W_VISIBLE 0x74
 #define W_DISABLED 0x76
-#define W_LINKS 0xc0
+#define W_LINKS 0xc4
 #define W_PARENT 0x1c        /* WidgetContainer::mParent */
 #define W_FOCUSED_CHILD 0xdc /* WidgetContainer::mFocusedChildWidget */
 

@@ -210,6 +210,11 @@ static char *synth_auxv(size_t *len) {
 }
 
 /* Returns a fake fd, -1 with errno set, or -2 when `path` is not synthetic. */
+static int is_trans_log(const char *path) {
+  size_t len = strlen(path);
+  return len >= 10 && !strcmp(path + len - 10, "/trans_log");
+}
+
 static int open_synthetic(const char *path) {
   char *(*gen)(size_t *) = NULL;
   int kind = FK_MEM;
@@ -422,9 +427,11 @@ void dcr_dircache_forget(void);
 
 /* fds open on the APK: their reads go through the RAM cache (dcr_apkcache.c) */
 int dcr_apkcache_is_apk(const char *real);
+long long dcr_apkcache_size(void);
 ssize_t dcr_apkcache_read(uint64_t off, void *buf, size_t n);
 #define APK_FDS 1024
 static uint8_t g_apk_fd[APK_FDS];
+static uint64_t g_apk_pos[APK_FDS];
 
 /* READ-AHEAD for files open read-only (RT_IO_READAHEAD). One engine parses
  * its data archive's zip directory (8,218 entries, ~1.4 MB) with reads of 4
@@ -529,28 +536,14 @@ void dcr_io_report_readahead(void) {
 }
 
 static ssize_t apk_read(int fd, void *buf, size_t n) {
-  off_t pos = lseek(fd, 0, SEEK_CUR); /* fsdev keeps the offset: no IPC */
-  if (pos < 0)
+  uint64_t pos = g_apk_pos[fd];
+  ssize_t r = dcr_apkcache_read(pos, buf, n);
+  if (r < 0) {
+    lseek(fd, (off_t)pos, SEEK_SET);
     return -1;
-  ssize_t r = dcr_apkcache_read((uint64_t)pos, buf, n);
-  if (r < 0)
-    return -1;
-  /* A regular file's read() is short only at its end, and engines read that
-   * way (a short read is the end of an asset bundle): if the cache fell
-   * short of that (an SD read failed), the rest comes the ordinary way. */
-  size_t done = (size_t)r;
-  lseek(fd, pos + (off_t)done, SEEK_SET);
-  while (done < n) {
-    ssize_t k = read(fd, (char *)buf + done, n - done);
-    if (k <= 0)
-      break;
-    done += (size_t)k;
-    static int logged;
-    if (logged++ < 8)
-      debugPrintf("[apk] cache read short at 0x%llx (%d of %u): %d more read directly\n", (unsigned long long)pos,
-                  (int)r, (unsigned)n, (int)k);
   }
-  return (ssize_t)done;
+  g_apk_pos[fd] = pos + (uint64_t)r;
+  return r;
 }
 
 /* How each file is read (RT_IO_PATTERN_STATS; the start-up report,
@@ -630,6 +623,14 @@ int b_open(const char *path, int lflags, ...) {
     b_set_errno(L_EFAULT);
     return -1;
   }
+  if (is_trans_log(path)) {
+    if ((lflags & L_O_ACCMODE) == L_O_RDONLY) {
+      b_set_errno(L_ENOENT);
+      return -1;
+    }
+    int fd = fake_alloc(FK_NULL);
+    return fd < 0 ? (b_set_errno(L_EMFILE), -1) : fd;
+  }
   int s = open_synthetic(path);
   if (s != -2)
     return s;
@@ -667,8 +668,10 @@ int b_open(const char *path, int lflags, ...) {
     dcr_dircache_forget();
   if (fd >= 0) {
     b_track_open(fd, real, (lflags & L_O_ACCMODE) != L_O_RDONLY);
-    if (fd < APK_FDS)
+    if (fd < APK_FDS) {
       g_apk_fd[fd] = (lflags & L_O_ACCMODE) == L_O_RDONLY && dcr_apkcache_is_apk(real);
+      g_apk_pos[fd] = 0;
+    }
     ra_forget(fd);
 #if RT_IO_READAHEAD
     if (fd < RA_FDS)
@@ -892,6 +895,22 @@ int b_close(int fd) {
 b_off64_t b_lseek64(int fd, b_off64_t off, int whence) {
   FakeFd *f = fake_get(fd);
   if (!f) {
+    if (fd >= 0 && fd < APK_FDS && g_apk_fd[fd]) {
+      long long sz = whence == SEEK_END ? dcr_apkcache_size() : 0;
+      if (whence == SEEK_END && sz < 0) {
+        b_set_errno(L_EIO);
+        return -1;
+      }
+      b_off64_t np = whence == SEEK_SET ? off
+                   : whence == SEEK_CUR ? (b_off64_t)g_apk_pos[fd] + off
+                                        : (b_off64_t)sz + off;
+      if (np < 0) {
+        b_set_errno(L_EINVAL);
+        return -1;
+      }
+      g_apk_pos[fd] = (uint64_t)np;
+      return np;
+    }
     off_t r = lseek(fd, (off_t)off, whence);
     if (r < 0)
       b_fix_errno();
@@ -1279,11 +1298,15 @@ int b_dup2(int oldfd, int newfd) {
   }
   b_untrack_open(newfd); /* dup2 closes it */
   ra_forget(newfd);
+  if (oldfd >= 0 && oldfd < APK_FDS && g_apk_fd[oldfd]) {
+    lseek(oldfd, (off_t)g_apk_pos[oldfd], SEEK_SET);
+    g_apk_fd[oldfd] = 0;
+  }
   int r = dup2(oldfd, newfd);
   if (r < 0)
     b_fix_errno();
-  else if (newfd < APK_FDS) /* a duplicate shares the offset: cache it the same way */
-    g_apk_fd[newfd] = oldfd >= 0 && oldfd < APK_FDS && g_apk_fd[oldfd];
+  else if (newfd < APK_FDS)
+    g_apk_fd[newfd] = 0;
   return r;
 }
 

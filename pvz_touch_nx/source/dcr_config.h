@@ -59,12 +59,14 @@ typedef struct {
   int fps_mode;          /* [display] fps_mode: DCR_FPS_UNLOCKED / DCR_FPS_60 / DCR_FPS_30 */
   int boost;             /* [performance] boost_cpu_when_loading */
   int gl_selftest;       /* [debug] gl_selftest */
-  int debug_log;         /* [debug] debug_log: write debug_*.log to SD */
+  int debug_log;         /* [debug] debug_log: DCR_LOG_OFF / BASIC / FPS / FULL */
   int boot_log;          /* [debug] boot_log_on_screen */
   int log_jni;           /* [debug] log_java_calls */
   int load_mod;          /* [debug] load_touch_mod: false runs without libHomura */
   int profile_secs;      /* [debug] profile_startup_seconds: pvz_prof.c, 0 = off */
 } DcrConfig;
+
+enum { DCR_LOG_OFF = 0, DCR_LOG_BASIC = 1, DCR_LOG_FPS = 2, DCR_LOG_FULL = 3 };
 
 /* Read config.ini (writing it with the defaults, or adding missing options,
  * first). Early in main(); the defaults hold until then. */

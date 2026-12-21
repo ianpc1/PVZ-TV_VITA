@@ -21,13 +21,16 @@
  * The scope is fixed on the first question, so the game folder
  * (dcr_game_root()) must be final before the first file operation. MIT.
  */
-#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <switch.h>
+#ifdef __vita__
+#include <psp2/io/dirent.h>
+#endif
 
 #include "dcr_dircache.h"
 #include "dcr_path.h"
@@ -44,9 +47,11 @@
 #define MAX_DIRS 256
 
 typedef struct {
-  char *path;    /* normalized, lower case */
-  int missing;   /* the directory itself does not exist */
-  char **names;  /* its entries, lower case */
+  char *path;      /* normalized, lower case */
+  uint32_t hash;   /* FNV-1a of path */
+  int missing;     /* the directory itself does not exist */
+  char **names;    /* its entries, lower case */
+  uint32_t *nhash; /* FNV-1a of each entry */
   int n;
 } Dir;
 
@@ -55,9 +60,22 @@ static int g_ndirs;
 static Mutex g_lock;
 static unsigned long g_answered, g_listed;
 
+static inline char to_lower_ascii(char c) {
+  return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
 static void lower(char *s) {
   for (; *s; s++)
-    *s = (char)tolower((unsigned char)*s);
+    *s = to_lower_ascii(*s);
+}
+
+static uint32_t fnv1a_32(const char *s) {
+  uint32_t h = 2166136261u;
+  for (; *s; s++) {
+    h ^= (uint8_t)*s;
+    h *= 16777619u;
+  }
+  return h;
 }
 
 /* out: `real` with repeated '/' collapsed and "/." removed, lower case.
@@ -65,53 +83,58 @@ static void lower(char *s) {
 static int normalize(const char *real, char *out, size_t cap) {
   size_t n = 0;
   for (const char *p = real; *p; p++) {
-    if (*p == '/' && n && out[n - 1] == '/')
+    char c = *p;
+    if (c == '/' && n && out[n - 1] == '/')
       continue;
-    if (*p == '/' && p[1] == '.' && (p[2] == '/' || !p[2])) {
+    if (c == '/' && p[1] == '.' && (p[2] == '/' || !p[2])) {
       p++;
       continue;
     }
-    if (*p == '.' && p[1] == '.' && n && out[n - 1] == '/')
+    if (c == '.' && p[1] == '.' && n && out[n - 1] == '/')
       return 0;
     if (n + 1 >= cap)
       return 0;
-    out[n++] = *p;
+    out[n++] = to_lower_ascii(c);
   }
   while (n > 1 && out[n - 1] == '/')
     n--;
   out[n] = 0;
-  lower(out);
   return 1;
 }
 
 static int in_scope(const char *norm) {
   static char data[320], ext[320];
+  static size_t data_len, ext_len;
   if (!data[0]) {
     snprintf(data, sizeof data, "%s/", dcr_data_dir());
     snprintf(ext, sizeof ext, "%s/external/", dcr_game_root());
     lower(data);
     lower(ext);
+    data_len = strlen(data);
+    ext_len = strlen(ext);
   }
-  return !strncmp(norm, data, strlen(data)) || !strncmp(norm, ext, strlen(ext));
+  return !strncmp(norm, data, data_len) || !strncmp(norm, ext, ext_len);
 }
 
 static int has_name(const Dir *d, const char *name) {
+  uint32_t h = fnv1a_32(name);
   for (int i = 0; i < d->n; i++)
-    if (!strcmp(d->names[i], name))
+    if (d->nhash[i] == h && !strcmp(d->names[i], name))
       return 1;
   return 0;
 }
 
-static Dir *find(const char *norm) {
+static Dir *find(const char *norm, uint32_t h) {
   for (int i = 0; i < g_ndirs; i++)
-    if (!strcmp(g_dirs[i].path, norm))
+    if (g_dirs[i].hash == h && !strcmp(g_dirs[i].path, norm))
       return &g_dirs[i];
   return NULL;
 }
 
 /* The directory `norm` (in scope), listed or known missing; NULL: unknown. */
 static Dir *get_dir(const char *norm) {
-  Dir *d = find(norm);
+  uint32_t h = fnv1a_32(norm);
+  Dir *d = find(norm, h);
   if (d)
     return d;
   if (g_ndirs == MAX_DIRS)
@@ -133,6 +156,49 @@ static Dir *get_dir(const char *norm) {
   d = &g_dirs[g_ndirs];
   memset(d, 0, sizeof *d);
   if (!missing) {
+#ifdef __vita__
+    /* Avoid newlib opendir() -> __realpath() (3 KB stack + calloc + _sbrk_r). */
+    SceUID dfd = sceIoDopen(norm);
+    if (dfd < 0) {
+      if (dfd != (SceUID)0x80010002 && dfd != (SceUID)0x80010014)
+        return NULL; /* not ENOENT/ENOTDIR */
+      missing = 1;
+    } else {
+      int cap = 0;
+      SceIoDirent e;
+      memset(&e, 0, sizeof e);
+      while (sceIoDread(dfd, &e) > 0) {
+        if (!strcmp(e.d_name, ".") || !strcmp(e.d_name, ".."))
+          continue;
+        if (d->n == cap) {
+          cap = cap ? cap * 2 : 16;
+          char **nn = realloc(d->names, sizeof *nn * (size_t)cap);
+          uint32_t *nh = realloc(d->nhash, sizeof *nh * (size_t)cap);
+          if (!nn || !nh) {
+            if (nn) d->names = nn;
+            if (nh) d->nhash = nh;
+            sceIoDclose(dfd);
+            for (int i = 0; i < d->n; i++)
+              free(d->names[i]);
+            free(d->names);
+            free(d->nhash);
+            return NULL;
+          }
+          d->names = nn;
+          d->nhash = nh;
+        }
+        char *s = strdup(e.d_name);
+        if (!s)
+          continue;
+        lower(s);
+        d->names[d->n] = s;
+        d->nhash[d->n] = fnv1a_32(s);
+        d->n++;
+      }
+      sceIoDclose(dfd);
+      g_listed++;
+    }
+#else
     DIR *dir = opendir(norm);
     if (!dir) {
       if (errno != ENOENT && errno != ENOTDIR)
@@ -147,32 +213,42 @@ static Dir *get_dir(const char *norm) {
         if (d->n == cap) {
           cap = cap ? cap * 2 : 16;
           char **nn = realloc(d->names, sizeof *nn * (size_t)cap);
-          if (!nn) {
+          uint32_t *nh = realloc(d->nhash, sizeof *nh * (size_t)cap);
+          if (!nn || !nh) {
+            if (nn) d->names = nn;
+            if (nh) d->nhash = nh;
             closedir(dir);
             for (int i = 0; i < d->n; i++)
               free(d->names[i]);
             free(d->names);
+            free(d->nhash);
             return NULL;
           }
           d->names = nn;
+          d->nhash = nh;
         }
         char *s = strdup(e->d_name);
         if (!s)
           continue;
         lower(s);
-        d->names[d->n++] = s;
+        d->names[d->n] = s;
+        d->nhash[d->n] = fnv1a_32(s);
+        d->n++;
       }
       closedir(dir);
       g_listed++;
     }
+#endif
   }
   d->path = strdup(norm);
   if (!d->path) {
     for (int i = 0; i < d->n; i++)
       free(d->names[i]);
     free(d->names);
+    free(d->nhash);
     return NULL;
   }
+  d->hash = h;
   d->missing = missing;
   g_ndirs++;
   return d;
@@ -205,6 +281,7 @@ void dcr_dircache_forget(void) {
     for (int k = 0; k < g_dirs[i].n; k++)
       free(g_dirs[i].names[k]);
     free(g_dirs[i].names);
+    free(g_dirs[i].nhash);
     free(g_dirs[i].path);
   }
   g_ndirs = 0;

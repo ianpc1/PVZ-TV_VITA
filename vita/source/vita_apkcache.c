@@ -15,7 +15,7 @@
 
 #define BLK_SHIFT 16
 #define BLK_SIZE  (1u << BLK_SHIFT) /* 64 KB */
-#define NUM_BLKS  128               /* 8 MB total RAM (power of 2 for O(1) mask) */
+#define NUM_BLKS  32                /* 2 MB total RAM (power of 2 for O(1) mask) */
 #define BLK_MASK  (NUM_BLKS - 1)
 
 typedef struct {
@@ -83,6 +83,18 @@ ssize_t dcr_apkcache_read(uint64_t off, void *buf, size_t n) {
   if (off + n > (uint64_t)g_apk_size)
     n = (size_t)((uint64_t)g_apk_size - off);
 
+  /* Fast path: single-block RAM hit (covers 99% of ZIP directory & header reads) */
+  uint32_t b0 = (uint32_t)(off >> BLK_SHIFT);
+  uint32_t o0 = (uint32_t)(off & (BLK_SIZE - 1));
+  int s0 = (int)(b0 & BLK_MASK);
+  if (o0 + n <= BLK_SIZE && g_slots[s0].valid && g_slots[s0].blk_idx == b0 &&
+      o0 + n <= g_slots[s0].valid_len) {
+    memcpy(buf, g_pool + (size_t)s0 * BLK_SIZE + o0, n);
+    g_hits++;
+    mutexUnlock(&g_lock);
+    return (ssize_t)n;
+  }
+
   uint8_t *dst = (uint8_t *)buf;
   size_t done = 0;
   while (done < n) {
@@ -119,6 +131,6 @@ ssize_t dcr_apkcache_read(uint64_t off, void *buf, size_t n) {
 }
 
 void dcr_apkcache_report(void) {
-  debugPrintf("[apkcache] 8 MB O(1): hits=%llu misses=%llu\n",
+  debugPrintf("[apkcache] 2 MB O(1): hits=%llu misses=%llu\n",
               (unsigned long long)g_hits, (unsigned long long)g_misses);
 }

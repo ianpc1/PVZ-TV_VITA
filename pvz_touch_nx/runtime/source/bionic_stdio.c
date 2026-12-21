@@ -178,11 +178,24 @@ static FILE *apk_fopen(void) {
   return f;
 }
 
+static int is_trans_log(const char *path) {
+  size_t len = strlen(path);
+  return len >= 10 && !strcmp(path + len - 10, "/trans_log");
+}
+
 /* ----------------------------------------------------------- open/close */
 void *b_fopen(const char *path, const char *mode) {
   if (!path || !mode) {
     b_set_errno(L_EINVAL);
     return NULL;
+  }
+  if (is_trans_log(path)) {
+    if (mode[0] == 'r' && !strchr(mode, '+')) {
+      b_set_errno(L_ENOENT);
+      return NULL;
+    }
+    int fd = b_open(path, L_O_WRONLY);
+    return fd < 0 ? NULL : fake_fdopen(fd);
   }
   if (!strncmp(path, "/proc/", 6) || !strncmp(path, "/dev/", 5)) {
     int fd = b_open(path, L_O_RDONLY);

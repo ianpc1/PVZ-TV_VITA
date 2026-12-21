@@ -238,6 +238,8 @@ static void send_key(int player, int action, int keycode) {
   if (action == KEY_DOWN && keycode < 256)
     down_at[player][keycode] = t;
   JObj *e = jni_new("com/transmension/mobile/InputManager$KeyInputEvent");
+  if (!e)
+    return;
   int src = (keycode >= 19 && keycode <= 23) ? (SRC_DPAD | SRC_GAMEPAD) : (SRC_GAMEPAD | SRC_KEYBOARD);
   base_fields(e, player + 1, action, src, keycode < 256 ? down_at[player][keycode] : t);
   jni_set_field(e, "mFlags", jv_i(8 /* FLAG_FROM_SYSTEM */), 0);
@@ -253,6 +255,8 @@ static void send_axes(int player, const float *v) {
   if (!g_ready)
     return;
   JObj *e = jni_new("com/transmension/mobile/InputManager$JoystickEvent");
+  if (!e)
+    return;
   base_fields(e, player + 1, AM_MOVE, SRC_JOYSTICK, 0);
   jni_set_field(e, "mFlags", jv_i(SRC_JOYSTICK), 0); /* the Java copies the source here */
   jni_set_field(e, "mActionIndex", jv_i(0), 0);

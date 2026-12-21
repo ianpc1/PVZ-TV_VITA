@@ -8,7 +8,7 @@
 - **Locked 60 FPS** at native PS Vita resolution (`960×544`), zero OOMs.
 - **Native PS Vita controls:** tile-by-tile D-pad + analog stick + touchscreen + translucent planting preview.
 - **Native PS Vita UI:** LiveArea bubble (`icon0.png`), background & splash (`bg.png`, `startup.png`, `pic0.png`), custom *Plants vs. Zombies Touch* PS Vita logo, PlayStation button prompts (`✕ ○ △ □ L1 R1 START SELECT`), native system keyboard (`SceImeDialog`), and clean suspend/resume handling.
-- **Fast loading (~34 s on 2nd boot):** single-file sequential `texcache.bin`, ARM NEON `libpng16` PNG decoder, negative lookup cache, and uncompressed PCM `.wav` SFX.
+- **Fast loading (~16 s loading bar / ~22 s resource load on 2nd boot; ~77 s on 1st boot):** LZ4-compressed single-file `texcache.bin` (~91 MB), ARM NEON `libpng16` PNG decoder, negative lookup cache, and uncompressed PCM `.wav` SFX.
 
 ## Requirements
 - `kubridge.skprx` and `fd_fix.skprx` (or compatible `rePatch`).
@@ -77,7 +77,7 @@ Generated automatically on first launch. Edit any key with the values below:
 | `[cheats]` | `game_speed` | `off`, `1.2`, `1.5`, `2`, `2.5`, `3`, `5`, `10` | Game speed multiplier |
 | `[cheats]` | `show_plant_health` / `show_zombie_health` / `show_armor_health` | `false`, `true` | Show live HP numbers |
 | `[cheats]` | `unlimited_sun` / `place_anywhere` / `seeds_no_recharge` / `plants_reload_instantly` / `mushrooms_awake` / `clear_fog` / `transparent_vases` / `zombies_cannot_enter_house` / `no_lawn_mowers` | `false`, `true` | Homura cheat toggles |
-| `[debug]` | `debug_log` | `false`, `true` | Write `debug_*.log` to `ux0:data/pvztv/` |
+| `[debug]` | `debug_log` | `0`, `1`, `2`, `3` | `0`: off; `1`: basic (5s FPS + RAM usage + load time); `2`: deep FPS & hitch profiler (`>= 33 ms`); `3`: full verbose log (loading, I/O, texcache, FPS, OOM) |
 | `[debug]` | `log_java_calls` | `false`, `true` | Log every JNI call (slow) |
 | `[debug]` | `load_touch_mod` | `true`, `false` | `false`: launch vanilla PvZ TV without `libHomura.so` |
 | `[debug]` | `mod_from_apk` | `false`, `true` | Load `libHomura.so` straight from the APK |

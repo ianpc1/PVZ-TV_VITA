@@ -5,7 +5,8 @@ Runs the full verified optimization pipeline on a base PvZ-TV v1.1.5 APK:
   1. shrink_fonts_apk.py   (Latin-only Full-HD fonts: ~123 MB -> ~4 MB)
   2. shrink_reanim_apk.py  (half-res reanim/ PNGs + 188 .reanim.compiled, preserving shadows & crow2)
   3. inject_en_menu.py     (optional: inject translated textures & PopCap fonts from --lang APK)
-  4. shrink_sfx_apk.py     (convert 222 short SFX .ogg -> 22050 Hz mono PCM .wav, ZIP_STORED)
+  4. shrink_sfx_apk.py     (convert 222 short SFX .ogg -> 16000 Hz mono PCM .wav, ZIP_STORED)
+  5. optimize_apk_vita.py  (ZIP_STORED for .compiled/.so/.txt/.xml + contiguous load-order layout + strip paks)
 
 Usage:
   python3 tools/build_vita_apk.py APK/PvZ-TV.apk
@@ -45,14 +46,15 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as td:
         tmp_fonts = os.path.join(td, "fonts.apk")
-        run_step("1/4 Shrinking CJK fonts (Latin-only Full-HD)", "shrink_fonts_apk.py", [args.base_apk, tmp_fonts])
-        run_step("2/4 Shrinking reanim/ sprites & patching .reanim.compiled", "shrink_reanim_apk.py", [tmp_fonts, args.output])
+        run_step("1/5 Shrinking CJK fonts (Latin-only Full-HD)", "shrink_fonts_apk.py", [args.base_apk, tmp_fonts])
+        run_step("2/5 Shrinking reanim/ sprites & patching .reanim.compiled", "shrink_reanim_apk.py", [tmp_fonts, args.output])
         if args.lang_apk:
-            run_step("3/4 Injecting translated textures & PopCap fonts", "inject_en_menu.py",
+            run_step("3/5 Injecting translated textures & PopCap fonts", "inject_en_menu.py",
                      [args.lang_apk, args.output, args.base_apk])
         else:
-            print("\n=== 3/4 Skipping language APK injection (no --lang provided) ===")
-        run_step("4/4 Converting SFX .ogg -> 22050 Hz mono PCM .wav", "shrink_sfx_apk.py", [args.output])
+            print("\n=== 3/5 Skipping language APK injection (no --lang provided) ===")
+        run_step("4/5 Converting SFX .ogg -> 16000 Hz mono PCM .wav", "shrink_sfx_apk.py", [args.output])
+        run_step("5/5 Optimizing APK ZIP layout & ZIP_STORED hot files", "optimize_apk_vita.py", [args.output])
 
     sz_mb = os.path.getsize(args.output) / (1024 * 1024)
     print(f"\nReady! Optimized PS Vita APK: {args.output} ({sz_mb:.1f} MB)")
