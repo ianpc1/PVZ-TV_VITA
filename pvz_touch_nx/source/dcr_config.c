@@ -31,6 +31,7 @@ static DcrConfig g_cfg = {
     .rumble = 1,
     .res_w = 1280,
     .res_h = 720,
+    .fps_mode = DCR_FPS_60,
     .boost = 1,
     .load_mod = 1,
 };
@@ -166,21 +167,12 @@ static const CfgOpt k_opts[] = {
     {"touch", "second_finger_on_lawn", "true",
      "Values: true, false -- Allow two-finger touch on the lawn.",
      CFG_BOOL, NULL, N},
-    {"display", "fps_mode", "unlocked",
+    {"display", "fps_mode", "60",
      "Values: unlocked, 60, 30 -- unlocked: VSync off (max FPS); 60: 60 Hz VSync; 30: locked 30 FPS at normal speed.",
      CFG_CHOICE, "unlocked,60,30", N},
     {"debug", "debug_log", "0",
-     "Values: 0, 1, 2, 3 -- 0: off (no log files); 1: basic (5s FPS + RAM usage + load time); 2: fps (deep FPS & hitch profiler >= 33 ms); 3: full (all logs: loading, I/O, texcache, FPS, OOM).",
+     "Values: 0, 1, 2, 3 -- 0: off (no log files); 1: basic (5s FPS + RAM usage + load time); 2: fps (deep FPS, phase & GL bottleneck profiler); 3: full (all logs: loading, I/O, texcache, FPS, OOM).",
      CFG_CHOICE, "0,1,2,3,false,true", N},
-    {"debug", "log_java_calls", "false",
-     "Values: true, false -- Log every JNI call to debug log (slow; for bug reports).",
-     CFG_BOOL, NULL, N},
-    {"debug", "load_touch_mod", "true",
-     "Values: true, false -- false: run vanilla PvZ TV without libHomura.so.",
-     CFG_BOOL, NULL, N},
-    {"debug", "mod_from_apk", "false",
-     "Values: true, false -- Load libHomura.so straight from the APK.",
-     CFG_BOOL, NULL, N},
     /* [config] version = 2: the engine's row, last (CfgTable.version) */
 };
 
@@ -213,10 +205,10 @@ static void apply(void) {
   g_cfg.swap_ab = rt_config_bool("controls", "swap_a_b");
   g_cfg.rumble = 0;
   g_cfg.pointer = 0;
-  g_cfg.mod_from_apk = rt_config_bool("debug", "mod_from_apk");
+  g_cfg.mod_from_apk = 0;
   g_cfg.xbox_scheme = rt_config_int("controls", "scheme") == 0;
   g_cfg.second_touch = rt_config_bool("touch", "second_finger_on_lawn");
-  g_cfg.load_mod = rt_config_bool("debug", "load_touch_mod");
+  g_cfg.load_mod = 1;
   {
     int dl = rt_config_int("debug", "debug_log");
     g_cfg.debug_log = (dl == 4) ? DCR_LOG_OFF : (dl == 5) ? DCR_LOG_FULL : dl;
@@ -226,7 +218,7 @@ static void apply(void) {
   g_cfg.boost = 0;
   g_cfg.gl_selftest = 0;
   g_cfg.boot_log = 0;
-  g_cfg.log_jni = rt->log_jni;
+  g_cfg.log_jni = 0;
   g_cfg.res_w = rt->res_w;
   g_cfg.res_h = rt->res_h;
 

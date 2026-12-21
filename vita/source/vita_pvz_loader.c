@@ -438,7 +438,8 @@ static int is_menu_or_load_bg(const void *img) {
          has_substr_ci(fp, "awardscreen") || has_substr_ci(fp, "background1") ||
          has_substr_ci(fp, "background2") || has_substr_ci(fp, "sod1row") ||
          has_substr_ci(fp, "sod3row") || has_substr_ci(fp, "almanac_indexback") ||
-         has_substr_ci(fp, "almanac_plantback") || has_substr_ci(fp, "almanac_zombieback");
+         has_substr_ci(fp, "almanac_plantback") || has_substr_ci(fp, "almanac_zombieback") ||
+         has_substr_ci(fp, "almanac_ground") || has_substr_ci(fp, "challenge_background");
 }
 
 static int hook_es11_create_ird(void *render_dev, void *img) {
@@ -1237,7 +1238,9 @@ static int img_exists_on_disk(const char *rel) {
   return 0;
 }
 
-static void *hook_imagelib_get_image(const void *std_str, int look_alpha, int check_exts, int is_alpha) {
+extern void vita_fps_prof_add_img(uint64_t us);
+
+static void *hook_imagelib_get_image_impl(const void *std_str, int look_alpha, int check_exts, int is_alpha) {
   const char *s = std_str ? *(const char *const *)std_str : NULL;
   int slen = s ? ((const int *)s)[-3] : 0;
   /* Skip fonts (data/) and empty paths */
@@ -1364,6 +1367,15 @@ static void *hook_imagelib_get_image(const void *std_str, int look_alpha, int ch
   if (bits && !is_pal && !pal_idx)
     texcache_save_blob(hash, rh, w, h, bits);
   return img;
+}
+
+static void *hook_imagelib_get_image(const void *std_str, int look_alpha, int check_exts, int is_alpha) {
+  if (dcr_config()->debug_log != DCR_LOG_FPS || !g_gl_tid || sceKernelGetThreadId() != g_gl_tid)
+    return hook_imagelib_get_image_impl(std_str, look_alpha, check_exts, is_alpha);
+  uint64_t t0 = (uint64_t)sceKernelGetProcessTimeWide();
+  void *r = hook_imagelib_get_image_impl(std_str, look_alpha, check_exts, is_alpha);
+  vita_fps_prof_add_img((uint64_t)sceKernelGetProcessTimeWide() - t0);
+  return r;
 }
 
 static void install_imagelib_texcache_hook(void) {
@@ -1584,6 +1596,8 @@ typedef void  (*gfx_translate_fn)(void *g, int x, int y);
 typedef void  (*gamebutton_draw_fn)(void *btn, void *g);
 typedef int   (*seedchooser_nextdir_fn)(void *self, int seed, int dir);
 typedef void  (*seedchooser_onstart_fn)(void *self);
+typedef int   (*challenge_keydown_fn)(void *self, int keycode);
+typedef void  (*challenge_update_fn)(void *self);
 
 static lawnapp_process_msg_fn g_orig_lawnapp_process_msg;
 static gamepad_get_idx_fn     g_gamepad_get_idx;
@@ -1606,6 +1620,14 @@ static seedchooser_nextdir_fn g_seedchooser_nextdir;
 static seedchooser_onstart_fn g_seedchooser_onstart;
 static void                  *g_sc_start_self;
 static int                    g_sc_start_focused;
+
+static challenge_keydown_fn   g_orig_challenge_keydown;
+static challenge_update_fn    g_orig_challenge_update;
+static void                  *g_cs_anim_self;
+static void                  *g_cs_anim_btn;
+static int                    g_cs_anim_key;   /* 0x0d (Return) or 0x1b (Escape) */
+static int                    g_cs_anim_ticks; /* countdown frames for touch-like press */
+static int                    g_cs_anim_is_back;
 
 static int sc_start_ready(void *self) {
   void *btn = *(void *const *)((const char *)self + 0xf00);
@@ -1775,6 +1797,79 @@ static int hook_should_display_cursor(void *self, int player_idx) {
   return show;
 }
 
+/* ChallengeScreen::KeyDown in libGameMain only accepts RETURN (0x0d) and ESCAPE (0x1b),
+ * ignoring GAMEPAD_A (0x130 / Cross) and GAMEPAD_B (0x131 / Circle). Map X/O and hold
+ * the target ButtonWidget's mIsDown/mIsOver for 8 ticks to mimic a touch press. */
+static int hook_challenge_keydown(void *self, int keycode) {
+  if (self && g_orig_challenge_keydown) {
+    if (g_cs_anim_self == self && g_cs_anim_ticks > 0) {
+      if (keycode == 0x130 || keycode == 0x131 || keycode == 0x08)
+        return 1; /* ignore repeat while press animation is playing */
+    }
+    if (keycode == 0x130) { /* KEYCODE_GAMEPAD_A (Cross / X) */
+      int sel = *(const int *)((const char *)self + 0x5e8); /* mSelectedChallengeIndex */
+      void *btn = (sel >= 0 && sel < 94) ? *(void *const *)((const char *)self + 0x104 + sel * 4) : NULL;
+      if (btn && !*(const uint8_t *)((const char *)btn + 0x76)) { /* unlocked (!mDisabled) */
+        *(uint8_t *)((char *)btn + 0x78) = 1; /* mIsDown */
+        *(uint8_t *)((char *)btn + 0x79) = 1; /* mIsOver */
+        g_cs_anim_self = self;
+        g_cs_anim_btn = btn;
+        g_cs_anim_key = 0x0d; /* KEYCODE_RETURN */
+        g_cs_anim_ticks = 8;
+        g_cs_anim_is_back = 0;
+        return 1;
+      }
+      return g_orig_challenge_keydown(self, 0x0d);
+    }
+    if (keycode == 0x131 || keycode == 0x08) { /* KEYCODE_GAMEPAD_B (Circle / O) or BACK */
+      void *back = *(void *const *)((const char *)self + 0x5f0); /* Homura mBackButton */
+      if (back && *(const uint8_t *)((const char *)back + 0x74) &&   /* mVisible */
+          !*(const uint8_t *)((const char *)back + 0x76) &&          /* !mDisabled */
+          !*(const uint8_t *)((const char *)back + 0x305)) {         /* !mBtnNoDraw */
+        *(uint8_t *)((char *)back + 0x78) = 1;   /* mIsDown */
+        *(uint8_t *)((char *)back + 0x79) = 1;   /* mIsOver */
+        *(double *)((char *)back + 0x310) = 1.0; /* mOverAlpha */
+        g_cs_anim_self = self;
+        g_cs_anim_btn = back;
+        g_cs_anim_key = 0x1b; /* KEYCODE_ESCAPE */
+        g_cs_anim_ticks = 8;
+        g_cs_anim_is_back = 1;
+        return 1;
+      }
+      return g_orig_challenge_keydown(self, 0x1b);
+    }
+  }
+  return g_orig_challenge_keydown(self, keycode);
+}
+
+static void hook_challenge_update(void *self) {
+  g_orig_challenge_update(self);
+  if (self && g_cs_anim_self == self && g_cs_anim_ticks > 0) {
+    void *btn = g_cs_anim_btn;
+    if (--g_cs_anim_ticks > 0) {
+      if (btn) {
+        *(uint8_t *)((char *)btn + 0x78) = 1;
+        *(uint8_t *)((char *)btn + 0x79) = 1;
+        if (g_cs_anim_is_back)
+          *(double *)((char *)btn + 0x310) = 1.0;
+      }
+    } else {
+      int key = g_cs_anim_key;
+      if (btn) {
+        *(uint8_t *)((char *)btn + 0x78) = 0;
+        *(uint8_t *)((char *)btn + 0x79) = 0;
+        if (g_cs_anim_is_back)
+          *(double *)((char *)btn + 0x310) = 0.0;
+      }
+      g_cs_anim_self = NULL;
+      g_cs_anim_btn = NULL;
+      g_cs_anim_key = 0;
+      if (g_orig_challenge_keydown && key)
+        g_orig_challenge_keydown(self, key);
+    }
+  }
+}
+
 static void install_gamepad_hooks(void) {
   uintptr_t app_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTV7LawnApp");
   uintptr_t app_pm  = so_try_find_addr_rx(&g_mod_game, "_ZN7LawnApp14ProcessMessageERN4Sexy5EventE");
@@ -1889,6 +1984,24 @@ static void install_gamepad_hooks(void) {
         vt[i] = (uintptr_t)&hook_seedchooser_gbd;
         g_seedchooser_gbd = &hook_seedchooser_gbd;
         debugPrintf("[input] hooked SeedChooserScreen::GameButtonDown at vtable[%d] (start focus)\n", i);
+      }
+    }
+  }
+
+  uintptr_t cs_ztv = so_try_find_addr_rx(&g_mod_game, "_ZTV15ChallengeScreen");
+  uintptr_t cs_kd  = so_try_find_addr_rx(&g_mod_game, "_ZN15ChallengeScreen7KeyDownEN4Sexy7KeyCodeE");
+  uintptr_t cs_upd = so_try_find_addr_rx(&g_mod_game, "_ZN15ChallengeScreen6UpdateEv");
+  if (cs_ztv && cs_kd && cs_upd) {
+    uintptr_t *vt = (uintptr_t *)(cs_ztv + 8);
+    for (int i = 0; i < 137; i++) {
+      if (vt[i] == cs_kd) {
+        g_orig_challenge_keydown = (challenge_keydown_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_challenge_keydown;
+        debugPrintf("[input] hooked ChallengeScreen::KeyDown at vtable[%d] (X/O + press anim)\n", i);
+      } else if (vt[i] == cs_upd) {
+        g_orig_challenge_update = (challenge_update_fn)vt[i];
+        vt[i] = (uintptr_t)&hook_challenge_update;
+        debugPrintf("[ui] hooked ChallengeScreen::Update at vtable[%d] (press anim)\n", i);
       }
     }
   }

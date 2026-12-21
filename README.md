@@ -78,9 +78,6 @@ Generated automatically on first launch. Edit any key with the values below:
 | `[cheats]` | `show_plant_health` / `show_zombie_health` / `show_armor_health` | `false`, `true` | Show live HP numbers |
 | `[cheats]` | `unlimited_sun` / `place_anywhere` / `seeds_no_recharge` / `plants_reload_instantly` / `mushrooms_awake` / `clear_fog` / `transparent_vases` / `zombies_cannot_enter_house` / `no_lawn_mowers` | `false`, `true` | Homura cheat toggles |
 | `[debug]` | `debug_log` | `0`, `1`, `2`, `3` | `0`: off; `1`: basic (5s FPS + RAM usage + load time); `2`: deep FPS & hitch profiler (`>= 33 ms`); `3`: full verbose log (loading, I/O, texcache, FPS, OOM) |
-| `[debug]` | `log_java_calls` | `false`, `true` | Log every JNI call (slow) |
-| `[debug]` | `load_touch_mod` | `true`, `false` | `false`: launch vanilla PvZ TV without `libHomura.so` |
-| `[debug]` | `mod_from_apk` | `false`, `true` | Load `libHomura.so` straight from the APK |
 
 ## Credits
 - **pvz_touch_nx:** original ARM32 Android wrapper for Nintendo Switch that this port builds upon.
